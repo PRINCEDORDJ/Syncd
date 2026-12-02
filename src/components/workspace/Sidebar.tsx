@@ -155,41 +155,50 @@ export function Sidebar({ collapsed, onToggleCollapse, onSelectDraft }: SidebarP
     <aside
       className={`${
         collapsed ? "w-16" : "w-60"
-      } h-full shrink-0 min-w-0 bg-sidebar text-ink border-r border-border flex flex-col`}
+      } h-full shrink-0 min-w-0 overflow-hidden bg-sidebar text-ink border-r border-border flex flex-col`}
     >
-      {/* Header: brand + collapse toggle */}
-      <header
-        className={`h-12 shrink-0 border-b border-border flex items-center gap-1.5 ${
-          collapsed ? "px-2 justify-between" : "px-2.5 justify-between"
-        }`}
-      >
-        <Link to="/app" title="Syncd" className="flex items-center gap-2 min-w-0 shrink-0">
-          <BrandMark size={18} />
-          {!collapsed && (
+      {/* Header: brand + collapse toggle. Collapsed, the whole header is the
+          expand button — the 64px rail cannot fit the brand, bell and toggle
+          side by side (the overflow used to sit under the canvas and swallow
+          the click). */}
+      {collapsed ? (
+        <header className="h-12 shrink-0 border-b border-border flex items-center justify-center px-1">
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            disabled={!onToggleCollapse}
+            title="Expand sidebar"
+            aria-label="Expand sidebar"
+            className="w-full h-8 inline-flex items-center justify-center gap-1 rounded-md text-muted-foreground hover:text-ink hover:bg-subtle transition-colors disabled:cursor-default"
+          >
+            <BrandMark size={18} />
+            <PanelLeftOpen className="size-3.5" />
+          </button>
+        </header>
+      ) : (
+        <header className="h-12 shrink-0 border-b border-border flex items-center gap-1.5 px-2.5 justify-between">
+          <Link to="/app" title="Syncd" className="flex items-center gap-2 min-w-0 shrink-0">
+            <BrandMark size={18} />
             <span className="font-semibold tracking-tight text-[14px] text-ink truncate">
               Syncd
             </span>
-          )}
-        </Link>
-        <div className="flex items-center gap-0.5 shrink-0 ml-auto">
-          <NotificationBell />
-          {onToggleCollapse && (
-            <button
-              type="button"
-              onClick={onToggleCollapse}
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className="size-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-ink hover:bg-subtle transition-colors shrink-0"
-            >
-              {collapsed ? (
-                <PanelLeftOpen className="size-3.5" />
-              ) : (
+          </Link>
+          <div className="flex items-center gap-0.5 shrink-0 ml-auto">
+            <NotificationBell />
+            {onToggleCollapse && (
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                title="Collapse sidebar"
+                aria-label="Collapse sidebar"
+                className="size-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-ink hover:bg-subtle transition-colors shrink-0"
+              >
                 <PanelLeftClose className="size-4" />
-              )}
-            </button>
-          )}
-        </div>
-      </header>
+              </button>
+            )}
+          </div>
+        </header>
+      )}
 
       {/* Nav links */}
       <nav
