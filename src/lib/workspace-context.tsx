@@ -74,6 +74,12 @@ export interface ChatMessage {
   isCanvasUpdate?: boolean;
   /** If true, this turn changed the canvas (rendered as a "Canvas updated" chip) */
   canvasEdited?: boolean;
+  /**
+   * Canvas text captured just before this assistant turn ran (Post mode only).
+   * Used by "Try again" and "Edit message" to restore the canvas before
+   * regenerating. In-memory only — after a reload it is not available.
+   */
+  canvasBefore?: string;
 }
 
 /** An active (non-expired) LinkedIn connection available for publishing. */
@@ -112,6 +118,8 @@ export interface WorkspaceState {
   success: string | null;
   // Chat
   messages: ChatMessage[];
+  /** Id of the user message currently being edited, if any. */
+  editingMessageId: string | null;
   // Publish
   publishing: boolean;
   isPublished: boolean;
@@ -150,6 +158,19 @@ export interface WorkspaceActions {
   saveDraft: (asPublished?: boolean) => Promise<string | null>;
   /** Send a message: first turn = generate, subsequent = refine */
   sendMessage: (userInput: string) => Promise<void>;
+  /**
+   * Load a user message back into the composer for editing. The transcript is
+   * only truncated (locally + in the database) when the edited message is sent.
+   * Returns the message text, or null when it cannot be edited.
+   */
+  editMessage: (messageId: string) => Promise<string | null>;
+  /** Exit edit mode without changing the conversation. */
+  cancelEditMessage: () => void;
+  /**
+   * Re-run the assistant turn for a message: removes that reply and everything
+   * after it, then streams a fresh response to the same user message.
+   */
+  retryMessage: (messageId: string) => Promise<void>;
   /** Abort an in-flight generation/stream */
   abortGeneration: () => void;
   /**
@@ -210,6 +231,31 @@ function deriveTitle(content: string): string {
 
 function makeId() {
   return Math.random().toString(36).slice(2);
+}
+
+/**
+ * Chat messages use UUIDs so the client knows the primary key of the row the
+ * server is about to insert. That lets "Edit message" / "Try again" delete the
+ * exact rows (the database-generated id is not returned to the client).
+ */
+function makeChatId(): string {
+  try {
+    if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();
+  } catch {
+    // fall through
+  }
+  // RFC 4122 v4 from Math.random — only reached when crypto is unavailable
+  // (the id must stay a UUID or the row can never be deleted by id).
+  const bytes = Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** True for ids that can exist in chat_messages (persisted rows). */
+function isChatUuid(id: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 }
 
 function newThreadId(): string {
@@ -318,6 +364,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [isPublished, setIsPublished] = useState(false);
   const [linkedinConnected, setLinkedinConnected] = useState<boolean | null>(null);
@@ -333,6 +380,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [draft]);
   // Monotonic token so a slow chat-history fetch never overwrites newer state.
   const loadSeqRef = useRef(0);
+  // Composer attachments as they were before "Edit message" replaced them, so
+  // cancelling the edit restores the user's own pending files.
+  const pendingAttachmentsBeforeEditRef = useRef<MessageAttachment[]>([]);
 
   // Reset all workspace state on account switch / sign-out so a previous
   // user's in-progress draft is never carried into another session
@@ -349,6 +399,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setAttachments([]);
     setPendingAttachments([]);
     setMessages([]);
+    setEditingMessageId(null);
     setError(null);
     setSuccess(null);
     setIsPublished(false);
@@ -691,52 +742,78 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [user, draft, messages, tone, title, images, attachments, draftId, activeWorkspaceId, threadId],
   );
 
+  /**
+   * Deletes persisted chat rows for the given in-memory messages. Ids that are
+   * not UUIDs (messages sent before client-side ids existed) are skipped.
+   */
+  const deleteChatMessages = useCallback(async (rows: ChatMessage[]) => {
+    const ids = rows.map((m) => m.id).filter(isChatUuid);
+    if (!ids.length) return;
+    try {
+      const { error } = await supabase.from("chat_messages").delete().in("id", ids);
+      if (error) console.error("chat message delete failed", error);
+    } catch (e) {
+      console.error("chat message delete failed", e);
+    }
+  }, []);
+
   // ── Send message (generate / refine) ───────────────────────────────────────
-  const sendMessage = useCallback(
-    async (userInput: string) => {
-      const trimmedInput = userInput.trim();
-      const pendingSnapshot = pendingAttachments;
-      if ((!trimmedInput && pendingSnapshot.length === 0) || generating || attachmentsPreparing) {
-        return;
-      }
+  /**
+   * Shared generation core for a normal send and "Try again". Callers truncate
+   * the transcript and delete the removed rows first, so the server's
+   * DB-rebuilt history matches what the user sees.
+   *
+   * Returns true when the turn completed successfully.
+   */
+  const runTurn = useCallback(
+    async (opts: {
+      input: string;
+      attachments: MessageAttachment[];
+      /** Conversation BEFORE this turn (never includes the new user message). */
+      historyMessages: ChatMessage[];
+      /** New user message to append, or null when regenerating an existing turn. */
+      userMessage: ChatMessage | null;
+      assistantMessageId: string;
+      /** Canvas at the start of the turn (Post mode only). */
+      canvasBefore: string;
+      isFirstTurn: boolean;
+      /** True when the user row is already persisted (only the reply is new). */
+      regenerate?: boolean;
+    }): Promise<boolean> => {
+      const { input, attachments: pendingSnapshot, historyMessages } = opts;
+      const trimmedInput = input.trim();
+      if (!trimmedInput && pendingSnapshot.length === 0 && !opts.regenerate) return true;
       setError(null);
       setSuccess(null);
 
       // An attachment-only message still needs an instruction for the model.
       const turnInput = trimmedInput || DEFAULT_ATTACHMENT_PROMPT;
-      const attachmentMeta: ChatMessageAttachment[] = pendingSnapshot.map((a) => ({
-        name: a.name,
-        size: a.size,
-        mimeType: a.mimeType,
-        kind: a.kind,
-        dataUrl: a.dataUrl,
-        ...(a.thumbnail ? { preview: a.thumbnail } : {}),
-      }));
-      const userMsg: ChatMessage = {
-        id: makeId(),
-        role: "user",
-        content: trimmedInput,
-        ...(attachmentMeta.length ? { attachments: attachmentMeta } : {}),
-      };
-      const assistantMsgId = makeId();
-      // `messages` is the conversation BEFORE this turn — the placeholder below
-      // only exists in state, never in this closure.
-      const isFirstTurn = messages.length === 0;
+      const assistantMsgId = opts.assistantMessageId;
       const isPostMode = aiMode === "post-generator";
-      const hasCanvas = draft.trim().length > 0;
+      const hasCanvas = opts.canvasBefore.trim().length > 0;
       // The live canvas travels as structured context; the model quotes exact
       // substrings from it for targeted edits (empty canvas → raw-material path).
-      const canvasForTurn = isPostMode && hasCanvas ? draft : null;
+      const canvasForTurn = isPostMode && hasCanvas ? opts.canvasBefore : null;
 
       // Pending history hydration must not clobber the turn we are about to add.
       loadSeqRef.current += 1;
-      setMessages((prev) => [
-        ...prev,
-        userMsg,
-        { id: assistantMsgId, role: "assistant", content: "", isCanvasUpdate: false },
-      ]);
+      setMessages((prev) => {
+        const base = opts.userMessage ? [...prev, opts.userMessage] : prev;
+        return [
+          ...base,
+          {
+            id: assistantMsgId,
+            role: "assistant",
+            content: "",
+            isCanvasUpdate: false,
+            // Snapshot only matters in Post mode; its presence also marks the
+            // turn as canvas-mutating for edit/retry restoration.
+            ...(isPostMode ? { canvasBefore: opts.canvasBefore } : {}),
+          },
+        ];
+      });
       // Attachments now belong to this message; clear the composer immediately.
-      setPendingAttachments([]);
+      if (opts.userMessage) setPendingAttachments([]);
       setGenerating(true);
 
       abortRef.current?.abort();
@@ -748,12 +825,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!token) {
         setGenerating(false);
         setError("Please sign in to generate posts.");
-        setPendingAttachments(pendingSnapshot);
-        setMessages((prev) => prev.filter((m) => m.id !== userMsg.id && m.id !== assistantMsgId));
-        return;
+        if (opts.userMessage) setPendingAttachments(pendingSnapshot);
+        setMessages((prev) =>
+          prev.filter((m) => m.id !== opts.userMessage?.id && m.id !== assistantMsgId),
+        );
+        return false;
       }
 
-      const history = messages
+      const history = historyMessages
         .filter(
           (m) =>
             (m.role === "user" || m.role === "assistant") &&
@@ -767,7 +846,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         }));
 
       try {
-        if (isPostMode && isFirstTurn && !hasCanvas) {
+        if (isPostMode && opts.isFirstTurn && !hasCanvas && !opts.regenerate) {
           setDraft("");
           draftRef.current = "";
           setDraftId(null);
@@ -797,6 +876,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             ...(draftId ? { draftId } : {}),
             history,
             ...(canvasForTurn ? { currentDraft: canvasForTurn } : {}),
+            // Client-generated ids let the UI delete/edit this exact row later.
+            ...(opts.userMessage ? { userMessageId: opts.userMessage.id } : {}),
+            assistantMessageId: assistantMsgId,
+            ...(opts.regenerate ? { regenerate: true } : {}),
           }),
           signal: controller.signal,
         });
@@ -849,7 +932,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             if (!titleEdited) {
               setTitle(deriveTitle(outcome.text));
             }
-            canvasEditedFlag = !isFirstTurn;
+            canvasEditedFlag = !opts.isFirstTurn;
           }
         }
 
@@ -864,32 +947,152 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
               : m,
           ),
         );
+        return true;
       } catch (e) {
         if ((e as Error).name === "AbortError") {
-          setMessages((prev) => prev.filter((m) => m.id !== userMsg.id && m.id !== assistantMsgId));
-          setPendingAttachments(pendingSnapshot);
-          return;
+          setMessages((prev) =>
+            prev.filter((m) => m.id !== opts.userMessage?.id && m.id !== assistantMsgId),
+          );
+          if (opts.userMessage) setPendingAttachments(pendingSnapshot);
+          return false;
         }
         setError(e instanceof Error ? e.message : "Something went wrong.");
-        setMessages((prev) => prev.filter((m) => m.id !== userMsg.id && m.id !== assistantMsgId));
-        setPendingAttachments(pendingSnapshot);
+        setMessages((prev) =>
+          prev.filter((m) => m.id !== opts.userMessage?.id && m.id !== assistantMsgId),
+        );
+        if (opts.userMessage) setPendingAttachments(pendingSnapshot);
+        return false;
       } finally {
         setGenerating(false);
       }
     },
+    [tone, titleEdited, aiMode, activeWorkspaceId, threadId, draftId],
+  );
+
+  const sendMessage = useCallback(
+    async (userInput: string) => {
+      const trimmedInput = userInput.trim();
+      const pendingSnapshot = pendingAttachments;
+      if ((!trimmedInput && pendingSnapshot.length === 0) || generating || attachmentsPreparing) {
+        return;
+      }
+
+      let baseMessages = messages;
+      let canvasBefore = draftRef.current;
+
+      // "Edit message": drop the edited turn and everything after it, locally
+      // and in the database, so the server rebuilds the truncated history.
+      if (editingMessageId) {
+        setEditingMessageId(null);
+        pendingAttachmentsBeforeEditRef.current = [];
+        const idx = messages.findIndex((m) => m.id === editingMessageId);
+        if (idx >= 0) {
+          const removed = messages.slice(idx);
+          baseMessages = messages.slice(0, idx);
+          // The assistant reply that followed this user message holds the
+          // canvas snapshot from just before the turn.
+          const following = removed[1];
+          if (aiMode === "post-generator" && following?.canvasBefore !== undefined) {
+            canvasBefore = following.canvasBefore;
+            setDraft(canvasBefore);
+            draftRef.current = canvasBefore;
+          }
+          loadSeqRef.current += 1;
+          setMessages(baseMessages);
+          await deleteChatMessages(removed);
+        }
+      }
+
+      const attachmentMeta: ChatMessageAttachment[] = pendingSnapshot.map((a) => ({
+        name: a.name,
+        size: a.size,
+        mimeType: a.mimeType,
+        kind: a.kind,
+        dataUrl: a.dataUrl,
+        ...(a.thumbnail ? { preview: a.thumbnail } : {}),
+      }));
+      const userMsg: ChatMessage = {
+        id: makeChatId(),
+        role: "user",
+        content: trimmedInput,
+        ...(attachmentMeta.length ? { attachments: attachmentMeta } : {}),
+      };
+
+      await runTurn({
+        input: userInput,
+        attachments: pendingSnapshot,
+        historyMessages: baseMessages,
+        userMessage: userMsg,
+        assistantMessageId: makeChatId(),
+        canvasBefore,
+        isFirstTurn: baseMessages.length === 0,
+      });
+    },
     [
       generating,
-      messages,
-      draft,
-      tone,
-      pendingAttachments,
       attachmentsPreparing,
-      titleEdited,
+      pendingAttachments,
+      messages,
+      editingMessageId,
       aiMode,
-      activeWorkspaceId,
-      threadId,
-      draftId,
+      runTurn,
+      deleteChatMessages,
     ],
+  );
+
+  // ── Try again ─────────────────────────────────────────────────────────────
+  const retryMessage = useCallback(
+    async (messageId: string) => {
+      if (generating || attachmentsPreparing) return;
+      const idx = messages.findIndex((m) => m.id === messageId);
+      if (idx < 0) return;
+      const target = messages[idx];
+      if (target.role !== "assistant" || target.isCanvasUpdate) return;
+
+      // Regeneration re-runs the turn for the closest preceding user message.
+      let userIdx = idx - 1;
+      while (userIdx >= 0 && messages[userIdx].role !== "user") userIdx -= 1;
+      if (userIdx < 0) return;
+      const userMsg = messages[userIdx];
+
+      const removed = messages.slice(idx);
+      const baseMessages = messages.slice(0, idx);
+
+      let canvasBefore = draftRef.current;
+      if (aiMode === "post-generator" && target.canvasBefore !== undefined) {
+        canvasBefore = target.canvasBefore;
+        setDraft(canvasBefore);
+        draftRef.current = canvasBefore;
+      }
+
+      setEditingMessageId(null);
+      setMessages(baseMessages);
+      setError(null);
+      setSuccess(null);
+      await deleteChatMessages(removed);
+
+      const ok = await runTurn({
+        // Attachment-only turns keep their instruction in the persisted row, so
+        // an empty body is expected here.
+        input: userMsg.content.trim() ? userMsg.content : DEFAULT_ATTACHMENT_PROMPT,
+        // The persisted user row (and its extracted text) is reused, so the
+        // bytes are not uploaded again.
+        attachments: [],
+        historyMessages: baseMessages,
+        userMessage: null,
+        assistantMessageId: makeChatId(),
+        canvasBefore,
+        isFirstTurn: baseMessages.every((m) => m.role !== "assistant"),
+        regenerate: true,
+      });
+
+      if (!ok) {
+        // The old reply's row is already gone; restore it locally so "Try
+        // again" stays reachable after a failure.
+        setMessages((prev) => (prev.some((m) => m.id === target.id) ? prev : [...prev, target]));
+      }
+    },
+    [generating, attachmentsPreparing, messages, aiMode, runTurn, deleteChatMessages],
   );
 
   // ── Abort an in-flight generation ──────────────────────────────────────────
@@ -995,7 +1198,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         };
       });
       if (seq !== loadSeqRef.current) return;
-      if (restored.length) setMessages(restored);
+      if (restored.length) {
+        setEditingMessageId(null);
+        setMessages(restored);
+      }
     } catch (e) {
       console.error("chat history load failed", e);
     }
@@ -1032,6 +1238,68 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  /**
+   * Loads a user message back into the composer for editing. Nothing is
+   * removed until the edited message is sent; attachments are restored so the
+   * resend keeps the same files (persisted bytes are fetched on demand).
+   */
+  const editMessage = useCallback(
+    async (messageId: string): Promise<string | null> => {
+      if (generating || attachmentsPreparing) return null;
+      const msg = messages.find((m) => m.id === messageId);
+      if (!msg || msg.role !== "user") return null;
+
+      // Remember the composer's own attachments so cancelling the edit puts
+      // them back instead of keeping the message's restored files.
+      pendingAttachmentsBeforeEditRef.current = pendingAttachments;
+      setEditingMessageId(messageId);
+      setAttachmentError(null);
+
+      const existing = msg.attachments ?? [];
+      if (existing.length === 0) {
+        setPendingAttachments([]);
+        return msg.content;
+      }
+
+      setAttachmentsPreparing(true);
+      try {
+        const restored = await Promise.all(
+          existing.map(async (a): Promise<MessageAttachment | null> => {
+            let dataUrl = a.dataUrl ?? null;
+            if (!dataUrl && a.id) dataUrl = await getAttachmentDataUrl(msg.id, a.id);
+            if (!dataUrl) return null;
+            return {
+              id: makeChatId(),
+              name: a.name,
+              size: a.size,
+              mimeType: a.mimeType,
+              kind: a.kind,
+              dataUrl,
+              ...(a.preview ? { thumbnail: a.preview } : {}),
+            };
+          }),
+        );
+        const usable = restored
+          .filter((a): a is MessageAttachment => a !== null)
+          .slice(0, MAX_MESSAGE_ATTACHMENTS);
+        setPendingAttachments(usable);
+        if (usable.length < existing.length) {
+          setAttachmentError("Some attachments could not be restored — re-attach them if needed.");
+        }
+        return msg.content;
+      } finally {
+        setAttachmentsPreparing(false);
+      }
+    },
+    [generating, attachmentsPreparing, messages, pendingAttachments, getAttachmentDataUrl],
+  );
+
+  const cancelEditMessage = useCallback(() => {
+    setEditingMessageId(null);
+    setPendingAttachments(pendingAttachmentsBeforeEditRef.current);
+    pendingAttachmentsBeforeEditRef.current = [];
+  }, []);
+
   const applyDraftRow = useCallback(
     (
       row: {
@@ -1058,6 +1326,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setImages(row.images ?? []);
       setAttachments(row.attachments ?? []);
       setPendingAttachments([]);
+      setEditingMessageId(null);
       setError(null);
       setSuccess(null);
       // Immediate fallback (drafts whose thread is being resolved)…
@@ -1166,6 +1435,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setAttachments([]);
       setPendingAttachments([]);
       setMessages([]);
+      setEditingMessageId(null);
       setThreadId(thread.thread_id);
       await fetchThreadMessages(thread.thread_id, seq);
     },
@@ -1187,6 +1457,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setAttachments([]);
     setPendingAttachments([]);
     setMessages([]);
+    setEditingMessageId(null);
     setError(null);
     setSuccess(null);
     setIsPublished(false);
@@ -1206,6 +1477,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setThreadId(newThreadId());
     setPendingAttachments([]);
     setMessages([]);
+    setEditingMessageId(null);
     setError(null);
     setSuccess(null);
     setIsPublished(false);
@@ -1240,6 +1512,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setAttachments([]);
     setPendingAttachments([]);
     setMessages([]);
+    setEditingMessageId(null);
     setError(null);
     setSuccess(null);
     setIsPublished(false);
@@ -1286,6 +1559,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     error,
     success,
     messages,
+    editingMessageId,
     publishing,
     isPublished,
     linkedinConnected,
@@ -1314,6 +1588,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     getAttachmentDataUrl,
     saveDraft,
     sendMessage,
+    editMessage,
+    cancelEditMessage,
+    retryMessage,
     abortGeneration,
     publish,
     setLinkedinConnectionId,

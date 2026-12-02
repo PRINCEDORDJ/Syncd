@@ -6,6 +6,13 @@ import { CreditBanner } from "@/components/CreditBanner";
 import { Markdown } from "@/components/ui/markdown";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { toast } from "sonner";
+import {
   Sparkles,
   PanelRightClose,
   Wand2,
@@ -16,6 +23,11 @@ import {
   Loader2,
   Download,
   X,
+  Check,
+  Copy,
+  Pencil,
+  RefreshCw,
+  Ellipsis,
 } from "lucide-react";
 import { formatBytes } from "@/lib/image-validation";
 import type { ChatMessageAttachment } from "@/lib/attachments";
@@ -58,6 +70,9 @@ export function AiChatPanel({
     pendingAttachments,
     attachmentsPreparing,
     getAttachmentDataUrl,
+    editMessage,
+    retryMessage,
+    cancelEditMessage,
   } = useWorkspace();
   const [internalInput, setInternalInput] = useState("");
   const input = externalInput ?? internalInput;
@@ -66,7 +81,12 @@ export function AiChatPanel({
   const [attachmentBusy, setAttachmentBusy] = useState<string | null>(null);
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const [imagePreview, setImagePreview] = useState<{ url: string; name: string } | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const desktopTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // Composer text as it was before "Edit message" replaced it, so Cancel
+  // restores whatever the user was already typing.
+  const textBeforeEditRef = useRef("");
 
   const suggestions = aiMode === "assistant" ? ASSISTANT_SUGGESTIONS : POST_GENERATOR_SUGGESTIONS;
 
@@ -80,6 +100,40 @@ export function AiChatPanel({
     const text = input;
     setInput("");
     void sendMessage(text);
+  };
+
+  /** Copies a message and shows a brief check on that message's copy button. */
+  const copyMessage = async (message: ChatMessage) => {
+    if (!message.content.trim()) return;
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopiedId(message.id);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === message.id ? null : prev));
+      }, 1800);
+    } catch {
+      toast.error("Couldn't copy to the clipboard.");
+    }
+  };
+
+  /**
+   * Loads a user message into the composer. The turn is only removed when the
+   * edited message is actually sent (see `sendMessage`).
+   */
+  const startEditMessage = async (message: ChatMessage) => {
+    const text = await editMessage(message.id);
+    if (text === null) return;
+    textBeforeEditRef.current = input;
+    setInput(text);
+    onRequestInputFocus?.();
+    requestAnimationFrame(() => desktopTextareaRef.current?.focus());
+  };
+
+  /** Abandons the edit and puts the composer back the way it was. */
+  const handleCancelEdit = () => {
+    cancelEditMessage();
+    setInput(textBeforeEditRef.current);
+    textBeforeEditRef.current = "";
   };
 
   const triggerDownload = (name: string, dataUrl: string) => {
@@ -236,7 +290,7 @@ export function AiChatPanel({
           messages.map((m) => {
             if (m.role === "user") {
               return (
-                <div key={m.id} className="flex flex-col items-end gap-1">
+                <div key={m.id} className="group flex flex-col items-end gap-1">
                   {m.attachments && m.attachments.length > 0 && (
                     <div className="flex max-w-[88%] flex-wrap justify-end gap-1.5">
                       {m.attachments.map((a, i) => {
@@ -297,11 +351,43 @@ export function AiChatPanel({
                       })}
                     </div>
                   )}
-                  {m.content && (
-                    <div className="max-w-[88%] px-3.5 py-2.5 rounded-2xl rounded-tr-sm bg-ink text-surface text-[13px] leading-relaxed shadow-soft">
-                      {m.content}
-                    </div>
-                  )}
+                  <div className="flex max-w-[92%] items-center justify-end gap-1">
+                    {m.content && (
+                      <div className="min-w-0 break-words px-3.5 py-2.5 rounded-2xl rounded-tr-sm bg-ink text-surface text-[13px] leading-relaxed shadow-soft">
+                        {m.content}
+                      </div>
+                    )}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          title="Message actions"
+                          aria-label="Message actions"
+                          className="shrink-0 rounded-md p-1 text-muted-foreground opacity-100 transition-colors hover:bg-subtle hover:text-ink focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan lg:opacity-0 lg:group-hover:opacity-100"
+                        >
+                          <Ellipsis className="size-3.5" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" sideOffset={4} className="w-40">
+                        <DropdownMenuItem
+                          onClick={() => void copyMessage(m)}
+                          disabled={!m.content.trim()}
+                          className="cursor-pointer text-[12px]"
+                        >
+                          <Copy className="size-3.5" />
+                          Copy
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => void startEditMessage(m)}
+                          disabled={generating || attachmentsPreparing}
+                          className="cursor-pointer text-[12px]"
+                        >
+                          <Pencil className="size-3.5" />
+                          Edit message
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
                 </div>
               );
             }
@@ -318,7 +404,7 @@ export function AiChatPanel({
             }
 
             return (
-              <div key={m.id} className="flex flex-col items-start">
+              <div key={m.id} className="group flex flex-col items-start gap-1">
                 <div className="max-w-[88%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-card border border-border shadow-soft">
                   <Markdown>{m.content}</Markdown>
                   {m.canvasEdited && (
@@ -330,6 +416,33 @@ export function AiChatPanel({
                     </div>
                   )}
                 </div>
+                {m.content.trim().length > 0 && (
+                  <div className="flex items-center gap-0.5 opacity-100 transition-opacity focus-within:opacity-100 lg:opacity-0 lg:group-hover:opacity-100">
+                    <button
+                      type="button"
+                      onClick={() => void copyMessage(m)}
+                      title={copiedId === m.id ? "Copied" : "Copy"}
+                      aria-label={copiedId === m.id ? "Copied" : "Copy reply"}
+                      className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+                    >
+                      {copiedId === m.id ? (
+                        <Check className="size-3.5 text-accent-cyan" />
+                      ) : (
+                        <Copy className="size-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void retryMessage(m.id)}
+                      disabled={generating || attachmentsPreparing}
+                      title="Try again"
+                      aria-label="Try again"
+                      className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <RefreshCw className="size-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })
@@ -363,7 +476,14 @@ export function AiChatPanel({
           </div>
         )}
         <CreditBanner />
-        <ChatInputBar variant="full" value={input} onChange={setInput} onSend={handleSend} />
+        <ChatInputBar
+          variant="full"
+          value={input}
+          onChange={setInput}
+          onSend={handleSend}
+          textareaRef={desktopTextareaRef}
+          onCancelEdit={handleCancelEdit}
+        />
       </div>
 
       {imagePreview && (

@@ -61,6 +61,7 @@ export function AppShell() {
     handleAttachFiles,
     handleMessageFiles,
     aiMode,
+    editingMessageId,
   } = useWorkspace();
 
   const [chatCollapsed, setChatCollapsed] = useState(() => readBool(CHAT_COLLAPSED_KEY, false));
@@ -76,6 +77,16 @@ export function AppShell() {
   const mobilePickTargetRef = useRef<WorkspaceTab>("canvas");
   // Pinned mobile textarea — focused when a chat suggestion is picked.
   const mobileTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // Composer text captured when an edit starts, so the pinned bar's Cancel
+  // restores it instead of leaving the edited message in the input.
+  const mobileInputBeforeEditRef = useRef("");
+  const wasEditingRef = useRef(false);
+  useEffect(() => {
+    if (editingMessageId && !wasEditingRef.current) {
+      mobileInputBeforeEditRef.current = mobileInput;
+    }
+    wasEditingRef.current = !!editingMessageId;
+  }, [editingMessageId, mobileInput]);
 
   useEffect(() => {
     persistBool(CHAT_COLLAPSED_KEY, chatCollapsed);
@@ -302,6 +313,10 @@ export function AppShell() {
             onChange={setMobileInput}
             onSend={handleMobileSend}
             textareaRef={mobileTextareaRef}
+            onCancelEdit={() => {
+              setMobileInput(mobileInputBeforeEditRef.current);
+              mobileInputBeforeEditRef.current = "";
+            }}
           />
         </div>
       </div>

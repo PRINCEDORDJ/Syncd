@@ -15,6 +15,7 @@ import {
   Loader2,
   FileText,
   X,
+  Pencil,
 } from "lucide-react";
 import { formatBytes } from "@/lib/image-validation";
 import { MAX_MESSAGE_ATTACHMENTS, MAX_MESSAGE_IMAGES } from "@/lib/attachments";
@@ -28,6 +29,8 @@ interface ChatInputBarProps {
   onSend: () => void;
   /** Optional external ref to the textarea (e.g. focus it from outside). */
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
+  /** Called after "Cancel" on the edit indicator — owners restore their input. */
+  onCancelEdit?: () => void;
 }
 
 export function ChatInputBar({
@@ -36,6 +39,7 @@ export function ChatInputBar({
   onChange,
   onSend,
   textareaRef,
+  onCancelEdit,
 }: ChatInputBarProps) {
   const {
     generating,
@@ -49,6 +53,8 @@ export function ChatInputBar({
     setAiMode,
     abortGeneration,
     activeWorkspaceId,
+    editingMessageId,
+    cancelEditMessage,
   } = useWorkspace();
   const { user } = useAuth();
   const canEdit = useWorkspaceCanEdit(activeWorkspaceId, user?.id);
@@ -104,8 +110,9 @@ export function ChatInputBar({
   }, [canEdit, aiMode, setAiMode]);
 
   const isFirstTurn = messages.length === 0;
-  const placeholder =
-    recorder.status === "recording"
+  const placeholder = editingMessageId
+    ? "Edit your message — sending replaces that turn and everything after it…"
+    : recorder.status === "recording"
       ? `Listening… ${formatElapsed(recorder.elapsed)} — tap the mic to stop`
       : aiMode === "assistant"
         ? "Ask anything about writing, strategy, or LinkedIn…"
@@ -171,6 +178,26 @@ export function ChatInputBar({
           if (attachInputRef.current) attachInputRef.current.value = "";
         }}
       />
+
+      {/* Editing indicator — the turn is replaced only when this is sent */}
+      {editingMessageId && (
+        <div className="flex items-center justify-between gap-2 px-3.5 pt-2 text-[10px] text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <Pencil className="size-3 text-accent-cyan" />
+            Editing message
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              cancelEditMessage();
+              onCancelEdit?.();
+            }}
+            className="rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-subtle hover:text-ink"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
 
       {/* Pending chat attachments */}
       {pendingAttachments.length > 0 && (

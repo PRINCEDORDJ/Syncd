@@ -57,6 +57,43 @@ can be opened/downloaded later:
 Scanned PDFs with no usable text layer are passed to the provider natively for
 the current turn.
 
+## Message actions (copy, edit, try again)
+
+Each message in the sidechat has its own actions. Nothing here changes the
+credit model: every generation still runs through `consume_credit` /
+`refund_credit`, and the UI never assumes a fixed price per turn.
+
+- **Copy** (user and assistant): `navigator.clipboard.writeText`, with a 1.8 s
+  check mark on the assistant reply. Clipboard failures surface a toast.
+- **Edit message** (user): the message text is loaded into the composer and
+  `editingMessageId` is set. The conversation is **not** touched yet — the turn
+  and everything after it are truncated (locally and in `chat_messages`) only
+  when the edited message is sent. Cancelling puts the previous composer text
+  and attachments back.
+- **Try again** (assistant): the reply and every message after it are deleted,
+  then a fresh reply is streamed for the same persisted user message.
+
+Chat rows use **client-generated UUIDs** so the client can delete exactly what
+it rendered:
+
+- `POST /api/generate` accepts optional `userMessageId` and `assistantMessageId`.
+  Both are validated with the UUID regex; invalid or missing values fall back to
+  `crypto.randomUUID()` (the previous behaviour).
+- `regenerate: true` tells the server the user row already exists: it skips the
+  user-turn insert, drops the duplicated trailing user message from the rebuilt
+  history, and only inserts the new assistant row.
+- Retries reuse the persisted attachment text (`chat_messages.attachments`)
+  instead of re-uploading bytes, so a retry costs no extra request payload.
+  Image attachments are represented by their saved description on a retry, not
+  by the original pixels.
+- In Post mode the canvas text as it was _before_ a turn is kept on the assistant
+  message in memory (`canvasBefore`) and restored before an edit or retry. It is
+  not persisted, so after a reload the canvas cannot be rolled back and the
+  current canvas is used as-is.
+
+`DELETE` on `chat_messages` is owner-only under RLS; ids that are not UUIDs
+(legacy rows) are skipped by the client.
+
 Image descriptions use Gemini when `GEMINI_API_KEY` is set, independent of
 `AI_PROVIDER`. The model defaults to `gemini-2.5-flash`; override it with:
 
