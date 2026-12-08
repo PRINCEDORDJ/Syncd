@@ -26,6 +26,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as ApiGenerateRouteImport } from './routes/api.generate'
+import { Route as ApiGenerateImageRouteImport } from './routes/api.generate-image'
 import { Route as ApiTranscribeRouteImport } from './routes/api.transcribe'
 import { Route as ApiLinkedinCallbackRouteImport } from './routes/api.linkedin.callback'
 import { Route as ApiLinkedinDisconnectRouteImport } from './routes/api.linkedin.disconnect'
@@ -123,6 +124,11 @@ const ApiGenerateRoute = ApiGenerateRouteImport.update({
   path: '/api/generate',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiGenerateImageRoute = ApiGenerateImageRouteImport.update({
+  id: '/api/generate-image',
+  path: '/api/generate-image',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTranscribeRoute = ApiTranscribeRouteImport.update({
   id: '/api/transcribe',
   path: '/api/transcribe',
@@ -197,6 +203,7 @@ export interface FileRoutesByFullPath {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
   '/api/generate': typeof ApiGenerateRoute
+  '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/transcribe': typeof ApiTranscribeRoute
   '/api/linkedin/callback': typeof ApiLinkedinCallbackRoute
   '/api/linkedin/disconnect': typeof ApiLinkedinDisconnectRoute
@@ -227,6 +234,7 @@ export interface FileRoutesByTo {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
   '/api/generate': typeof ApiGenerateRoute
+  '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/transcribe': typeof ApiTranscribeRoute
   '/api/linkedin/callback': typeof ApiLinkedinCallbackRoute
   '/api/linkedin/disconnect': typeof ApiLinkedinDisconnectRoute
@@ -258,6 +266,7 @@ export interface FileRoutesById {
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
   '/api/generate': typeof ApiGenerateRoute
+  '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/transcribe': typeof ApiTranscribeRoute
   '/api/linkedin/callback': typeof ApiLinkedinCallbackRoute
   '/api/linkedin/disconnect': typeof ApiLinkedinDisconnectRoute
@@ -290,6 +299,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/terms'
     | '/api/generate'
+    | '/api/generate-image'
     | '/api/transcribe'
     | '/api/linkedin/callback'
     | '/api/linkedin/disconnect'
@@ -320,6 +330,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/terms'
     | '/api/generate'
+    | '/api/generate-image'
     | '/api/transcribe'
     | '/api/linkedin/callback'
     | '/api/linkedin/disconnect'
@@ -350,6 +361,7 @@ export interface FileRouteTypes {
     | '/sitemap.xml'
     | '/terms'
     | '/api/generate'
+    | '/api/generate-image'
     | '/api/transcribe'
     | '/api/linkedin/callback'
     | '/api/linkedin/disconnect'
@@ -381,6 +393,7 @@ export interface RootRouteChildren {
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   TermsRoute: typeof TermsRoute
   ApiGenerateRoute: typeof ApiGenerateRoute
+  ApiGenerateImageRoute: typeof ApiGenerateImageRoute
   ApiTranscribeRoute: typeof ApiTranscribeRoute
   ApiLinkedinCallbackRoute: typeof ApiLinkedinCallbackRoute
   ApiLinkedinDisconnectRoute: typeof ApiLinkedinDisconnectRoute
@@ -515,6 +528,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiGenerateRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/generate-image': {
+      id: '/api/generate-image'
+      path: '/api/generate-image'
+      fullPath: '/api/generate-image'
+      preLoaderRoute: typeof ApiGenerateImageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/transcribe': {
       id: '/api/transcribe'
       path: '/api/transcribe'
@@ -613,6 +633,7 @@ const rootRouteChildren: RootRouteChildren = {
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   TermsRoute: TermsRoute,
   ApiGenerateRoute: ApiGenerateRoute,
+  ApiGenerateImageRoute: ApiGenerateImageRoute,
   ApiTranscribeRoute: ApiTranscribeRoute,
   ApiLinkedinCallbackRoute: ApiLinkedinCallbackRoute,
   ApiLinkedinDisconnectRoute: ApiLinkedinDisconnectRoute,

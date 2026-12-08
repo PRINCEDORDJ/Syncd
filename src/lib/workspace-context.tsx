@@ -18,6 +18,8 @@ import {
   MAX_IMAGES,
   MAX_ATTACHMENTS,
   dataUrlByteSize,
+  MAX_IMAGE_BYTES,
+  MAX_TOTAL_BYTES,
   validateImageBatch,
   validateAttachmentBatch,
   type AttachmentItem,
@@ -38,6 +40,7 @@ import {
   type MessageAttachment,
 } from "@/lib/attachments";
 import { prepareMessageAttachment } from "@/lib/attachment-preview";
+import { isExplicitImageGenerationRequest } from "@/lib/image-generation";
 
 const ACTIVE_WORKSPACE_KEY = "syncd:active-workspace";
 const AI_MODE_KEY = "syncd:ai-mode";
@@ -678,8 +681,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   // ── Save draft ──────────────────────────────────────────────────────────────
   const saveDraft = useCallback(
-    async (asPublished = false): Promise<string | null> => {
-      if (!user || !draft.trim() || !activeWorkspaceId) return null;
+    async (asPublished = false, imageOverride?: string[]): Promise<string | null> => {
+      const imagesToSave = imageOverride ?? images;
+      if (!user || (!draft.trim() && imagesToSave.length === 0) || !activeWorkspaceId) return null;
       setSaving(true);
       try {
         const payload = {
@@ -691,10 +695,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           tone,
           char_count: draft.length,
           title: title.trim() || "Untitled draft",
-          images,
+          images: imagesToSave,
           attachments: attachments as unknown as Json,
           media_bytes:
-            images.reduce((s, u) => s + dataUrlByteSize(u), 0) +
+            imagesToSave.reduce((s, u) => s + dataUrlByteSize(u), 0) +
             attachments.reduce((s, a) => s + (a.size || dataUrlByteSize(a.dataUrl)), 0),
           ...(asPublished ? { published: true } : {}),
         };
@@ -832,6 +836,96 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         return false;
       }
 
+      const shouldGenerateImage =
+        aiMode === "post-generator" && isExplicitImageGenerationRequest(turnInput);
+      if (shouldGenerateImage) {
+        try {
+          if (pendingSnapshot.length > 0) {
+            throw new Error("Send image-generation requests without chat attachments for now.");
+          }
+          const existingImageBytes = images.reduce((sum, src) => sum + dataUrlByteSize(src), 0);
+          if (images.length >= MAX_IMAGES || existingImageBytes >= MAX_TOTAL_BYTES) {
+            throw new Error("The canvas image limit has been reached.");
+          }
+          setMessages((prev) =>
+            prev.map((message) =>
+              message.id === assistantMsgId
+                ? { ...message, content: "Generating an image…" }
+                : message,
+            ),
+          );
+          const response = await fetch("/api/generate-image", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              input: turnInput,
+              workspaceId: activeWorkspaceId ?? undefined,
+              ...(draftId ? { draftId } : {}),
+              threadId,
+              ...(opts.userMessage ? { userMessageId: opts.userMessage.id } : {}),
+              assistantMessageId: assistantMsgId,
+              ...(opts.regenerate ? { regenerate: true } : {}),
+              existingImageCount: images.length,
+              existingImageBytes,
+            }),
+            signal: controller.signal,
+          });
+          const result = (await response.json().catch(() => ({}))) as {
+            error?: string;
+            imageDataUrl?: string;
+            assistantContent?: string;
+          };
+          if (!response.ok || !result.imageDataUrl) {
+            throw new Error(result.error || `Image generation failed (${response.status})`);
+          }
+          const generatedImageBytes = dataUrlByteSize(result.imageDataUrl);
+          if (
+            generatedImageBytes <= 0 ||
+            generatedImageBytes > MAX_IMAGE_BYTES ||
+            existingImageBytes + generatedImageBytes > MAX_TOTAL_BYTES
+          ) {
+            throw new Error("The generated image exceeds the canvas image size limit.");
+          }
+          const nextImages = [...images, result.imageDataUrl];
+          setImages(nextImages);
+          const savedDraftId = await saveDraft(false, nextImages);
+          const assistantContent = savedDraftId
+            ? result.assistantContent || "Generated and added an image to your canvas."
+            : "Image generated and added to the canvas, but the draft could not be saved.";
+          setMessages((prev) =>
+            prev.map((message) =>
+              message.id === assistantMsgId ? { ...message, content: assistantContent } : message,
+            ),
+          );
+          if (!savedDraftId)
+            setError("The image is visible, but the draft could not be saved. Try again shortly.");
+          return true;
+        } catch (error) {
+          if ((error as Error).name === "AbortError") {
+            setMessages((prev) =>
+              prev.filter(
+                (message) => message.id !== opts.userMessage?.id && message.id !== assistantMsgId,
+              ),
+            );
+            if (opts.userMessage) setPendingAttachments(pendingSnapshot);
+            return false;
+          }
+          setError(error instanceof Error ? error.message : "Image generation failed.");
+          setMessages((prev) =>
+            prev.filter(
+              (message) => message.id !== opts.userMessage?.id && message.id !== assistantMsgId,
+            ),
+          );
+          if (opts.userMessage) setPendingAttachments(pendingSnapshot);
+          return false;
+        } finally {
+          setGenerating(false);
+        }
+      }
+
       const history = historyMessages
         .filter(
           (m) =>
@@ -966,7 +1060,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setGenerating(false);
       }
     },
-    [tone, titleEdited, aiMode, activeWorkspaceId, threadId, draftId],
+    [tone, titleEdited, aiMode, activeWorkspaceId, threadId, draftId, images, saveDraft],
   );
 
   const sendMessage = useCallback(
