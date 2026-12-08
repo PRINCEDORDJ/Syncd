@@ -58,36 +58,39 @@ function ScheduleList() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const reloadRows = async (workspaceId: string, cancelledCheck?: () => boolean) => {
+    const { data, error: err } = await supabase
+      .from("drafts")
+      .select("id, title, content, tone, char_count, images, thread_id, scheduled_at, schedule_status, schedule_error, updated_at")
+      .eq("workspace_id", workspaceId)
+      .in("schedule_status", [...UPCOMING_STATUSES, "failed"])
+      .order("scheduled_at", { ascending: true });
+    if (cancelledCheck?.()) return;
+    if (err) {
+      setError(err.message);
+      setRows([]);
+    } else {
+      setError(null);
+      setRows((data ?? []).map((r) => ({
+        ...r,
+        images: Array.isArray(r.images) ? (r.images as string[]) : [],
+        scheduled_at: r.scheduled_at ?? null,
+        schedule_status: r.schedule_status ?? null,
+        schedule_error: r.schedule_error ?? null,
+      })));
+    }
+  };
+
   useEffect(() => {
+    setRows(null);
+    setError(null);
     if (!user || !activeWorkspaceId) {
       setRows([]);
       return;
     }
     let cancelled = false;
     (async () => {
-      const { data, error: err } = await supabase
-        .from("drafts")
-        .select(
-          "id, title, content, tone, char_count, images, thread_id, scheduled_at, schedule_status, schedule_error, updated_at",
-        )
-        .eq("workspace_id", activeWorkspaceId)
-        .in("schedule_status", [...UPCOMING_STATUSES, "failed"])
-        .order("scheduled_at", { ascending: true });
-      if (cancelled) return;
-      if (err) {
-        setError(err.message);
-        setRows([]);
-      } else {
-        setRows(
-          (data ?? []).map((r) => ({
-            ...r,
-            images: Array.isArray(r.images) ? (r.images as string[]) : [],
-            scheduled_at: (r as { scheduled_at?: string | null }).scheduled_at ?? null,
-            schedule_status: (r as { schedule_status?: string | null }).schedule_status ?? null,
-            schedule_error: (r as { schedule_error?: string | null }).schedule_error ?? null,
-          })),
-        );
-      }
+      await reloadRows(activeWorkspaceId, () => cancelled);
     })();
     return () => {
       cancelled = true;
@@ -129,9 +132,17 @@ function ScheduleList() {
       .from("drafts")
       .update({ scheduled_at: null, schedule_status: "draft", schedule_error: null })
       .eq("id", r.id)
-      .eq("user_id", user.id);
+      .eq("workspace_id", activeWorkspaceId ?? "")
+      .eq("schedule_status", r.schedule_status ?? "");
     if (err) {
       setError(err.message);
+      setBusyId(null);
+      return;
+    }
+    const { data: updated } = await supabase.from("drafts").select("id").eq("id", r.id).maybeSingle();
+    if (!updated) {
+      setError("This post changed while you were acting on it. The schedule has been refreshed.");
+      if (activeWorkspaceId) await reloadRows(activeWorkspaceId);
       setBusyId(null);
       return;
     }
@@ -147,7 +158,8 @@ function ScheduleList() {
       .from("drafts")
       .update({ schedule_status: "scheduled", schedule_error: null })
       .eq("id", r.id)
-      .eq("user_id", user.id);
+      .eq("workspace_id", activeWorkspaceId ?? "")
+      .eq("schedule_status", "failed");
     if (err) {
       setError(err.message);
       setBusyId(null);
@@ -186,7 +198,7 @@ function ScheduleList() {
     );
   }
 
-  const isEmpty = rows !== null && upcoming.length === 0 && failed.length === 0;
+  const isEmpty = !error && rows !== null && upcoming.length === 0 && failed.length === 0;
 
   return (
     <SidebarShell mobileTitle="Schedule">
@@ -221,6 +233,7 @@ function ScheduleList() {
           {error && (
             <div className="mb-4 px-3 py-2.5 rounded-md bg-destructive/5 border border-destructive/20 text-[13px] text-destructive">
               {error}
+            {rows !== null && <button type="button" className="ml-2 underline" onClick={() => activeWorkspaceId && void reloadRows(activeWorkspaceId)}>Retry loading</button>}
             </div>
           )}
 
