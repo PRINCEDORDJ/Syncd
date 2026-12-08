@@ -53,10 +53,14 @@ export const Route = createFileRoute("/api/public/scheduler")({
         let failed = 0;
         for (const d of due) {
           // claim the row
-          await supabaseAdmin
+          const { data: claimed } = await supabaseAdmin
             .from("drafts")
             .update({ schedule_status: "publishing" })
-            .eq("id", d.id);
+            .eq("id", d.id)
+            .in("schedule_status", ["scheduled", "pending"])
+            .select("id")
+            .maybeSingle();
+          if (!claimed) continue;
 
           try {
             const imgs = Array.isArray(d.images) ? (d.images as string[]) : [];

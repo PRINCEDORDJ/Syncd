@@ -104,6 +104,8 @@ function PricingPage() {
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [interval, setInterval] = useState<BillingInterval>("month");
+  const canPurchaseTopups =
+    !!user && !isAdmin && (subPlan === "studio" || subPlan === "teams");
 
   useEffect(() => {
     if (!user) {
@@ -176,10 +178,15 @@ function PricingPage() {
               Start free. Upgrade when Syncd is doing the writing you used to dread.
             </p>
 
-            <div className="mt-6 inline-flex items-center gap-1 p-1 rounded-full border border-border bg-card text-[12px] font-mono">
+            <div
+              role="group"
+              aria-label="Billing interval"
+              className="mt-7 inline-flex items-center gap-1 p-1 rounded-full border border-border bg-card text-[12px] font-mono"
+            >
               <button
                 type="button"
                 onClick={() => setInterval("month")}
+                aria-pressed={interval === "month"}
                 className={`px-3 h-7 rounded-full transition-colors ${
                   interval === "month" ? "bg-ink text-surface" : "text-muted-foreground"
                 }`}
@@ -189,50 +196,63 @@ function PricingPage() {
               <button
                 type="button"
                 onClick={() => setInterval("year")}
+                aria-pressed={interval === "year"}
                 className={`px-3 h-7 rounded-full transition-colors ${
                   interval === "year" ? "bg-ink text-surface" : "text-muted-foreground"
                 }`}
               >
-                Yearly <span className="opacity-60">· save ~17%</span>
+                Yearly <span className="opacity-60">· save ~20%</span>
               </button>
             </div>
 
-            {user && subPlan && subPlan !== "trial" && !credits.isLoading && (
-              <div className="mt-5 inline-flex items-center gap-3 px-4 py-2.5 rounded-lg border border-border bg-card text-[13px]">
-                <span className="font-medium text-ink">{PLAN_LABELS[subPlan]} plan</span>
-                <span className="text-muted-foreground">·</span>
-                <span className="text-muted-foreground">
-                  {credits.subscriptionCredits} of {PLAN_LIMITS[subPlan].monthlyCredits} monthly
-                  credits
-                </span>
-                {credits.topupCredits > 0 && (
-                  <>
-                    <span className="text-muted-foreground">·</span>
-                    <span className="text-muted-foreground">+{credits.topupCredits} top-up</span>
-                  </>
-                )}
-                <Link
-                  to="/settings"
-                  search={{
-                    linkedin_connected: undefined,
-                    linkedin_error: undefined,
-                    billing: undefined,
-                  }}
-                  className="ml-1 text-accent-cyan hover:underline font-medium"
-                >
-                  Manage billing →
-                </Link>
+            {user && subPlan && !credits.isLoading && (
+              <div className="mt-6 mx-auto max-w-3xl rounded-xl border border-border bg-card p-4 text-left text-[13px] sm:px-5">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-ink">{PLAN_LABELS[subPlan]} plan</span>
+                      <span className="rounded-full border border-accent-cyan/30 bg-accent-cyan/10 px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider text-accent-cyan">
+                        Current plan
+                      </span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
+                      <span>
+                        {isAdmin
+                          ? "Unlimited credits"
+                          : `${credits.subscriptionCredits} of ${PLAN_LIMITS[subPlan].monthlyCredits} monthly credits`}
+                      </span>
+                      {!isAdmin && credits.topupCredits > 0 && (
+                        <span>{credits.topupCredits} top-up credits</span>
+                      )}
+                    </div>
+                  </div>
+                  <Link
+                    to="/settings"
+                    search={{
+                      linkedin_connected: undefined,
+                      linkedin_error: undefined,
+                      billing: undefined,
+                      tab: "billing",
+                    }}
+                    className="inline-flex h-9 shrink-0 items-center justify-center rounded-md border border-border px-3 text-[12px] font-medium text-accent-cyan transition-colors hover:bg-accent-cyan/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+                  >
+                    Manage billing <span aria-hidden="true" className="ml-1">→</span>
+                  </Link>
+                </div>
               </div>
             )}
 
             {error && (
-              <div className="mt-4 inline-block px-3 py-1.5 rounded-md bg-destructive/5 border border-destructive/20 text-destructive text-[13px]">
+              <div role="alert" className="mt-4 inline-block px-3 py-1.5 rounded-md bg-destructive/5 border border-destructive/20 text-destructive text-[13px]">
                 {error}
               </div>
             )}
           </div>
 
-          <div className="mt-14 grid grid-cols-1 md:grid-cols-3 gap-4">
+          <section
+            aria-label="Compare plans"
+            className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-3 md:items-stretch"
+          >
             {tiers.map((t) => {
               const isCurrentPlan = subPlan === t.id;
               const showAdminAccess = isAdmin && t.id === "teams";
@@ -264,14 +284,16 @@ function PricingPage() {
               return (
                 <div
                   key={t.id}
-                  className={`relative flex flex-col gap-6 p-7 rounded-xl border transition-all ${
+                  className={`relative flex h-full flex-col gap-6 p-6 md:p-7 rounded-xl border transition-colors ${
                     t.highlighted
-                      ? "bg-ink text-surface border-ink shadow-pop"
-                      : "bg-card text-ink border-border hover:border-ink/30"
+                      ? "bg-ink text-surface border-ink shadow-pop ring-1 ring-accent-cyan/50"
+                      : isActive
+                        ? "bg-card text-ink border-accent-cyan/40 ring-1 ring-accent-cyan/30"
+                        : "bg-card text-ink border-border hover:border-accent-cyan/40"
                   }`}
                 >
                   {t.highlighted && (
-                    <div className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-surface text-ink text-[10px] font-mono uppercase tracking-[0.12em] border border-border">
+                    <div className="absolute -top-2.5 left-1/2 -translate-x-1/2 rounded-full border border-accent-cyan/40 bg-background px-2.5 py-0.5 text-[10px] font-mono uppercase tracking-[0.12em] text-accent-cyan">
                       Most popular
                     </div>
                   )}
@@ -280,17 +302,17 @@ function PricingPage() {
                       <h3 className="text-[15px] font-semibold tracking-tight">{t.name}</h3>
                       {isActive && (
                         <span
-                          className={`text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded border ${
+                          className={`text-[10px] font-mono uppercase tracking-wider px-2 py-1 rounded border ${
                             t.highlighted
-                              ? "bg-surface/10 border-surface/20 text-surface"
-                              : "bg-subtle border-border text-muted-foreground"
+                              ? "bg-accent-cyan/15 border-accent-cyan/30 text-accent-cyan"
+                              : "bg-accent-cyan/10 border-accent-cyan/30 text-accent-cyan"
                           }`}
                         >
                           {isAdmin && t.id === "teams" ? "Admin Access" : "Current Plan"}
                         </span>
                       )}
                     </div>
-                    <div className="mt-3 flex items-baseline gap-1.5">
+                    <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
                       <span className="text-4xl font-semibold tracking-[-0.03em] tabular-nums">
                         {priceLabel}
                       </span>
@@ -303,8 +325,13 @@ function PricingPage() {
                       </span>
                     </div>
                     {t.id === "teams" && (
-                      <p className="mt-1.5 text-[11px] font-mono text-muted-foreground">
-                        2 seat minimum · e.g. 3 seats = $45/mo
+                      <p
+                        className={`mt-2 text-[11px] font-mono ${
+                          t.highlighted ? "text-surface/70" : "text-muted-foreground"
+                        }`}
+                      >
+                        2-seat minimum. {" "}
+                        {interval === "year" ? "$288 billed yearly" : "$30 billed monthly"}
                       </p>
                     )}
                     <p
@@ -334,9 +361,13 @@ function PricingPage() {
                   {t.id === "trial" ? (
                     <Link
                       to="/app"
-                      disabled={isActive}
+                      aria-disabled={isActive}
+                      tabIndex={isActive ? -1 : undefined}
+                      onClick={(event) => {
+                        if (isActive) event.preventDefault();
+                      }}
                       className={`mt-auto inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-md text-[13px] font-medium transition-colors ${
-                        isActive ? "opacity-50 cursor-default" : ""
+                        isActive ? "opacity-50 cursor-default pointer-events-none" : ""
                       } ${
                         t.highlighted
                           ? "bg-surface text-ink hover:bg-surface/90"
@@ -370,7 +401,7 @@ function PricingPage() {
                 </div>
               );
             })}
-          </div>
+          </section>
 
           <p className="mt-8 text-center text-[13px] text-muted-foreground">
             Free forever for solo drafts. Pay only when you need scheduling, voice matching, or a
@@ -425,7 +456,7 @@ function PricingPage() {
                 Need more credits this month?
               </h2>
               <p className="mt-2 text-[14px] text-muted-foreground">
-                Add non-expiring credits to any paid plan. One-time purchase.
+                One-time packs never expire. Available with Studio and Teams.
               </p>
             </div>
             <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-3xl mx-auto">
@@ -433,9 +464,9 @@ function PricingPage() {
                 <button
                   key={pack.key}
                   type="button"
-                  disabled={loadingPlan !== null || !user}
+                  disabled={loadingPlan !== null || (!!user && !canPurchaseTopups)}
                   onClick={() => startCheckout(pack.key)}
-                  className="flex flex-col items-start gap-2 p-5 rounded-xl border border-border bg-card hover:border-ink/30 transition-colors text-left disabled:opacity-50"
+                  className="flex flex-col items-start gap-2 p-5 rounded-xl border border-border bg-card hover:border-accent-cyan/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan transition-colors text-left disabled:opacity-50"
                 >
                   <span className="text-[10px] font-mono uppercase tracking-[0.12em] text-muted-foreground">
                     {pack.credits} credits
@@ -443,8 +474,16 @@ function PricingPage() {
                   <span className="text-2xl font-semibold tracking-[-0.02em]">
                     ${pack.priceUsd}
                   </span>
-                  <span className="text-[12px] text-muted-foreground">
-                    {loadingPlan === pack.key ? "Redirecting…" : "Buy pack →"}
+                  <span className="text-[12px] text-accent-cyan">
+                    {loadingPlan === pack.key
+                      ? "Redirecting…"
+                      : !user
+                        ? "Sign in to buy →"
+                        : canPurchaseTopups
+                          ? "Buy pack →"
+                          : isAdmin
+                            ? "Admin account"
+                            : "Upgrade to buy"}
                   </span>
                 </button>
               ))}

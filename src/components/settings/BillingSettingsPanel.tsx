@@ -1,6 +1,5 @@
 import { useState } from "react";
 import type { User } from "@supabase/supabase-js";
-import { Link } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { Section } from "./ui-primitives";
 import { PlanTiers } from "./PlanTiers";
@@ -145,34 +144,62 @@ export function BillingSettingsPanel({
   const topupCredits = credits?.topup ?? 0;
   const draftStr = isAdmin
     ? "Unlimited credits"
-    : `${subCredits} of ${monthlyLimit} monthly credits`;
+    : `${subCredits} remaining of ${monthlyLimit}`;
   const dailyCap = PLAN_LIMITS[effectivePlan].dailyCap;
 
   return (
     <Section title="Billing & plan" subtitle="Your current subscription and usage limits.">
       {billingMsg && (
-        <div className="px-3 py-2 rounded-md border border-border bg-subtle text-[13px] text-ink">
+        <div
+          role="alert"
+          className="px-3 py-2 rounded-md border border-border bg-subtle text-[13px] text-ink"
+        >
           {billingMsg}
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 p-4 border border-border rounded-md bg-subtle/40">
+      <div className="grid gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:p-5">
         <div className="min-w-0">
-          <div className="text-[14px] font-medium text-ink">
-            {PLAN_LABELS[effectivePlan]} plan
-            <span className="ml-2 text-[11px] font-mono uppercase tracking-[0.12em] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[16px] font-semibold text-ink">
+              {PLAN_LABELS[effectivePlan]} plan
+            </h3>
+            <span className="rounded-full border border-accent-cyan/30 bg-accent-cyan/10 px-2 py-0.5 text-[10px] font-mono uppercase tracking-[0.12em] text-accent-cyan">
               {effectiveStatus}
             </span>
           </div>
-          <div className="text-[12px] text-muted-foreground mt-1">
-            {draftStr}
-            {!isAdmin && sub?.plan === "teams" && sub.seats
-              ? ` · ${sub.seats} seat${sub.seats === 1 ? "" : "s"} billed`
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-lg border border-border bg-subtle/40 px-3 py-2">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                Monthly credits
+              </div>
+              <div className="mt-1 text-[13px] font-medium text-ink tabular-nums">{draftStr}</div>
+            </div>
+            {!isAdmin && topupCredits > 0 && (
+              <div className="rounded-lg border border-border bg-subtle/40 px-3 py-2">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                  Top-up balance
+                </div>
+                <div className="mt-1 text-[13px] font-medium text-ink tabular-nums">{topupCredits} credits</div>
+              </div>
+            )}
+            <div className="rounded-lg border border-border bg-subtle/40 px-3 py-2">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                LinkedIn accounts
+              </div>
+              <div className="mt-1 text-[13px] font-medium text-ink tabular-nums">{linkedInMax}</div>
+            </div>
+          </div>
+          <div className="mt-2 text-[12px] text-muted-foreground">
+            {!isAdmin && sub?.plan === "teams" && sub.seats && (
+              <>
+                {sub.seats} seat{sub.seats === 1 ? "" : "s"} billed
+                {dailyCap > 0 && !isAdmin ? " · " : ""}
+              </>
+            )}
+            {dailyCap > 0 && !isAdmin
+              ? `${dailyCap} generation${dailyCap === 1 ? "" : "s"} per day`
               : ""}
-            {topupCredits > 0 && !isAdmin ? ` · +${topupCredits} top-up` : ""}
-            {" · "}
-            {linkedInMax} LinkedIn account{linkedInMax > 1 ? "s" : ""}
-            {dailyCap > 0 && !isAdmin ? ` · ${dailyCap}/day cap` : ""}
           </div>
           {isAdmin ? (
             <div className="text-[12px] text-muted-foreground mt-0.5">
@@ -189,13 +216,13 @@ export function BillingSettingsPanel({
             </div>
           ) : null}
         </div>
-        <div className="flex flex-col gap-2 sm:items-end w-full sm:w-auto">
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:items-end">
           {isAdmin ? null : sub?.polar_customer_id ? (
             <button
               type="button"
               onClick={openBillingPortal}
               disabled={openingPortal}
-              className="h-9 px-3 rounded-md border border-border text-[13px] text-ink hover:bg-subtle disabled:opacity-60 w-full sm:w-auto"
+              className="h-10 w-full rounded-md border border-accent-cyan/40 px-4 text-[13px] font-medium text-accent-cyan transition-colors hover:bg-accent-cyan/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan disabled:opacity-60 sm:w-auto"
             >
               {openingPortal ? "Opening…" : "Manage billing"}
             </button>
@@ -215,8 +242,13 @@ export function BillingSettingsPanel({
 
       {!isAdmin && (effectivePlan === "studio" || effectivePlan === "teams") && (
         <div className="mt-6">
-          <div className="mb-3 flex items-baseline justify-between">
-            <h3 className="text-[13px] font-semibold text-ink">Credit top-ups</h3>
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h3 className="text-[14px] font-semibold text-ink">Credit top-ups</h3>
+              <p className="mt-1 text-[12px] text-muted-foreground">
+                Add credits when you need them. One-time purchase.
+              </p>
+            </div>
             <span className="text-[11px] font-mono text-muted-foreground uppercase tracking-[0.12em]">
               Never expire
             </span>
@@ -225,7 +257,7 @@ export function BillingSettingsPanel({
             {TOPUP_PACKS.map((p) => (
               <div
                 key={p.key}
-                className="border border-border rounded-lg p-4 bg-card flex flex-col gap-3"
+                className="border border-border rounded-xl p-4 bg-card flex flex-col gap-3 transition-colors hover:border-accent-cyan/40"
               >
                 <div>
                   <div className="text-[15px] font-semibold text-ink tabular-nums">
@@ -239,7 +271,7 @@ export function BillingSettingsPanel({
                   type="button"
                   onClick={() => buyTopup(p.key)}
                   disabled={checkoutBusy !== null}
-                  className="mt-auto h-9 rounded-md bg-ink text-surface text-[13px] font-medium hover:bg-ink/90 disabled:opacity-50"
+                  className="mt-auto h-9 rounded-md bg-ink text-surface text-[13px] font-medium hover:bg-ink/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan disabled:opacity-50"
                 >
                   {checkoutBusy === p.key ? "Redirecting…" : "Buy"}
                 </button>

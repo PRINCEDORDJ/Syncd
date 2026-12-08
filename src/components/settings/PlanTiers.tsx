@@ -82,29 +82,39 @@ export function PlanTiers({
 }) {
   return (
     <div className="mt-6">
-      <div className="mb-3 flex items-baseline justify-between">
-        <h3 className="text-[13px] font-semibold text-ink">Change plan</h3>
-        <div className="inline-flex items-center gap-0 rounded-md border border-border p-0.5 bg-card">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h3 className="text-[14px] font-semibold text-ink">Compare plans</h3>
+          <p className="mt-1 text-[12px] text-muted-foreground">
+            Choose a plan that fits how you work.
+          </p>
+        </div>
+        <div
+          role="group"
+          aria-label="Billing interval"
+          className="inline-flex w-fit items-center gap-0 rounded-full border border-border bg-card p-1"
+        >
           {(["month", "year"] as const).map((i) => (
             <button
               key={i}
               type="button"
               onClick={() => onIntervalChange(i)}
-              className={`h-6 px-2 rounded text-[11px] font-medium transition-colors ${
+              aria-pressed={billingInterval === i}
+              className={`h-7 px-3 rounded-full text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan ${
                 billingInterval === i ? "bg-ink text-surface" : "text-muted-foreground"
               }`}
             >
-              {i === "month" ? "Monthly" : "Yearly · save 17%"}
+              {i === "month" ? "Monthly" : "Yearly · save ~20%"}
             </button>
           ))}
         </div>
       </div>
       {error && (
-        <div className="mb-3 px-3 py-2 rounded-md bg-destructive/5 border border-destructive/20 text-destructive text-[12px]">
+        <div role="alert" className="mb-3 px-3 py-2 rounded-md bg-destructive/5 border border-destructive/20 text-destructive text-[12px]">
           {error}
         </div>
       )}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 md:items-stretch">
         {TIERS.map((t) => {
           const isCurrent = currentPlan === t.id;
           const adminOwned = isAdmin && t.id === "teams";
@@ -114,8 +124,12 @@ export function PlanTiers({
           return (
             <div
               key={t.id}
-              className={`relative flex flex-col gap-4 p-4 rounded-lg border ${
-                t.highlighted ? "bg-ink text-surface border-ink" : "bg-card text-ink border-border"
+              className={`relative flex h-full flex-col gap-4 p-5 rounded-xl border transition-colors ${
+                t.highlighted
+                  ? "bg-ink text-surface border-ink shadow-pop ring-1 ring-accent-cyan/50"
+                  : active
+                    ? "bg-card text-ink border-accent-cyan/40 ring-1 ring-accent-cyan/30"
+                    : "bg-card text-ink border-border hover:border-accent-cyan/40"
               }`}
             >
               <div>
@@ -125,15 +139,15 @@ export function PlanTiers({
                     <span
                       className={`text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded border ${
                         t.highlighted
-                          ? "bg-surface/10 border-surface/20 text-surface"
-                          : "bg-subtle border-border text-muted-foreground"
+                          ? "bg-accent-cyan/15 border-accent-cyan/30 text-accent-cyan"
+                          : "bg-accent-cyan/10 border-accent-cyan/30 text-accent-cyan"
                       }`}
                     >
                       {adminOwned ? "Admin" : "Current"}
                     </span>
                   )}
                 </div>
-                <div className="mt-2 flex items-baseline gap-1.5">
+                <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <span className="text-2xl font-semibold tracking-[-0.02em] tabular-nums">
                     {price}
                   </span>
@@ -165,6 +179,16 @@ export function PlanTiers({
                   </li>
                 ))}
               </ul>
+              {t.id === "teams" && (
+                <p
+                  className={`-mt-2 text-[10px] font-mono ${
+                    t.highlighted ? "text-surface/70" : "text-muted-foreground"
+                  }`}
+                >
+                  2-seat minimum ·{" "}
+                  {billingInterval === "year" ? "$288 billed yearly" : "$30 billed monthly"}
+                </p>
+              )}
               {t.id === "trial" ? (
                 <div
                   className={`mt-auto text-center text-[12px] ${
@@ -178,7 +202,7 @@ export function PlanTiers({
                   type="button"
                   onClick={() => onSelect(t.id as "studio" | "teams")}
                   disabled={loadingPlan !== null || active}
-                  className={`mt-auto h-9 px-3 rounded-md text-[13px] font-medium transition-colors disabled:opacity-50 ${
+                  className={`mt-auto h-9 px-3 rounded-md text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan disabled:opacity-50 ${
                     t.highlighted
                       ? "bg-surface text-ink hover:bg-surface/90"
                       : "bg-ink text-surface hover:bg-ink/90"
