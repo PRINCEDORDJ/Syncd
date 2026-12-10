@@ -61,16 +61,20 @@ export function Section({
   title,
   subtitle,
   tone = "default",
+  id,
   children,
 }: {
   title: string;
   subtitle?: string;
   tone?: "default" | "danger";
+  /** Optional anchor target, e.g. for deep links into a settings section. */
+  id?: string;
   children: React.ReactNode;
 }) {
   return (
     <section
-      className={`mb-8 rounded-xl border bg-card overflow-hidden ${
+      id={id}
+      className={`mb-8 scroll-mt-24 rounded-xl border bg-card overflow-hidden ${
         tone === "danger" ? "border-destructive/30" : "border-border"
       }`}
     >

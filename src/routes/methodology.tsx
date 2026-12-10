@@ -9,7 +9,7 @@ export const Route = createFileRoute("/methodology")({
       {
         name: "description",
         content:
-          "Voice mapping, structural calibration, and direct publishing — the principles behind Syncd.",
+          "Writing instructions, structural calibration, and direct publishing — the principles behind Syncd.",
       },
       { property: "og:title", content: "Methodology — Syncd" },
       {
@@ -24,8 +24,8 @@ export const Route = createFileRoute("/methodology")({
 const sections = [
   {
     n: "01",
-    title: "Voice mapping",
-    body: "In settings you map your voice — point of view, rhythm, banned words, the themes you own. Paste a few of your real posts and Syncd calibrates the map for you; every draft is then threaded through it, so output reads like you on a focused day.",
+    title: "Writing instructions",
+    body: "In settings you tell Syncd how you write — tone, audience, rhythm, the words you never use. One box of standing rules, applied to every draft, editable or cleared at any time. Free on every plan, including Free.",
   },
   {
     n: "02",
@@ -95,7 +95,7 @@ function MethodologyPage() {
               </div>
             </div>
             <p className="mt-3 text-[12px] font-mono text-muted-foreground text-center">
-              voice map + structural scaffold in between
+              writing instructions + structural scaffold in between
             </p>
           </Reveal>
 
@@ -142,9 +142,10 @@ function MethodologyPage() {
             </Link>
             <Link
               to="/settings"
+              hash="writing-instructions"
               className="text-[14px] text-muted-foreground hover:text-ink transition-colors"
             >
-              Open your voice map →
+              Open your writing instructions →
             </Link>
           </div>
         </main>

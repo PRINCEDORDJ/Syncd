@@ -20,6 +20,7 @@ import {
 import { formatBytes } from "@/lib/image-validation";
 import { MAX_MESSAGE_ATTACHMENTS, MAX_MESSAGE_IMAGES } from "@/lib/attachments";
 import { useIsGenerationBlocked } from "@/components/CreditBanner";
+import { WritingRulesPill } from "@/components/workspace/WritingRulesPill";
 
 interface ChatInputBarProps {
   /** Compact = pinned mobile bottom bar; full = inline desktop sidechat */
@@ -251,6 +252,11 @@ export function ChatInputBar({
           {attachmentError}
         </p>
       )}
+
+      {/* Standing writing rules — links to the settings section that edits them */}
+      <div className="px-3.5 pt-2 pb-0.5">
+        <WritingRulesPill />
+      </div>
 
       {/* Textarea */}
       <textarea

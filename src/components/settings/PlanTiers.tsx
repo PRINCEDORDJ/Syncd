@@ -37,7 +37,7 @@ const TIERS: Array<{
     description: "For creators who post weekly.",
     features: [
       "150 credits every month",
-      "Voice map — calibrate it from your own posts",
+      "Top-up credits when a big week needs more",
       "Scheduling — queue posts for the perfect moment",
       "Priority generation",
       "5 GB media storage",
@@ -56,7 +56,7 @@ const TIERS: Array<{
       "350 credits per seat, pooled",
       "Shared draft library",
       "Review before publish",
-      "Consistent voice for every teammate",
+      "Up to 10 LinkedIn accounts",
       "20 GB media storage",
     ],
     highlighted: false,

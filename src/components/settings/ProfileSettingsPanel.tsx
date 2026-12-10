@@ -9,23 +9,14 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Section, Field } from "./ui-primitives";
-import { VoiceSection } from "./VoiceSection";
-import type { PlanTier } from "@/lib/plans";
+import { WritingInstructionsSection } from "./WritingInstructionsSection";
 
 interface Profile {
   display_name: string | null;
   avatar_url: string | null;
 }
 
-export function ProfileSettingsPanel({
-  user,
-  effectivePlan,
-  isAdmin,
-}: {
-  user: User;
-  effectivePlan: PlanTier;
-  isAdmin: boolean;
-}) {
+export function ProfileSettingsPanel({ user }: { user: User }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
@@ -247,7 +238,7 @@ export function ProfileSettingsPanel({
         </div>
       </Section>
 
-      <VoiceSection user={user} effectivePlan={effectivePlan} isAdmin={isAdmin} />
+      <WritingInstructionsSection user={user} />
 
       <ConfirmDialog
         open={confirmRemoveAvatar}
