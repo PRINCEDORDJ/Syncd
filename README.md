@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>AI LinkedIn posts, scheduling &amp; team workflows</strong><br/>
-  A full-stack TanStack Start application for creators, professionals, and teams to streamline LinkedIn content creation — AI voice-matched draft generation, rich media attachments, minute-accurate scheduling, team workspaces, credit management, and native LinkedIn OAuth publishing.
+  A full-stack TanStack Start application for creators, professionals, and teams to streamline LinkedIn content creation — AI draft generation shaped by each user's writing instructions, rich media attachments, minute-accurate scheduling, team workspaces, credit management, and native LinkedIn OAuth publishing.
 </p>
 
 ---
@@ -37,8 +37,7 @@
 
 ### Team Workspaces & Settings (`/settings`)
 
-- Profile customization, avatar upload, and voice notes dictation (Web Speech API).
-- **Voice calibration** (Studio & Teams) — paste past posts and Syncd builds a structured writing-voice profile the generator matches (`/api/voice/calibrate`).
+- Profile customization, avatar upload, and **writing instructions** — one box of standing rules (tone, audience, things to avoid) applied to every draft on every plan.
 - LinkedIn OAuth integration & token expiry monitoring.
 - Subscription tier management (_Free_, _Studio_, _Teams_) via Polar checkout and customer portal.
 - Team member invitations (email via Resend) and role management.
@@ -71,7 +70,6 @@
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
 | `POST /api/generate`                                               | Streaming AI generation (assistant chat & post generator), credit-aware, SSE response |
 | `POST /api/transcribe`                                             | Voice-note transcription with Gemini (authenticated, base64 audio)                    |
-| `POST /api/voice/calibrate`                                        | Writing-voice profile calibration (Studio & Teams, consumes a credit)                 |
 | `POST /api/linkedin/start` / `callback` / `publish` / `disconnect` | LinkedIn OAuth & publishing                                                           |
 | `POST /api/polar/checkout` / `portal`                              | Polar subscription checkout & customer portal                                         |
 | `POST /api/public/polar/webhook`                                   | Polar billing webhooks                                                                |

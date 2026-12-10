@@ -96,6 +96,11 @@ function PrivacyPage() {
               explicitly stated otherwise. We also use Supabase for database management and
               authentication.
             </p>
+            <p className="mt-4 text-[16px] text-muted-foreground leading-relaxed">
+              Your writing instructions are stored privately in your profile, are sent to our AI
+              provider with each generation to personalise your drafts, can be edited or cleared at
+              any time in settings, and are removed when your account is deleted.
+            </p>
           </section>
 
           <section>

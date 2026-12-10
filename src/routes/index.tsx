@@ -402,7 +402,7 @@ function LandingPage() {
               price="$12"
               highlights={[
                 "150 credits / month",
-                "Voice profile",
+                "Credit top-ups",
                 "Scheduling",
                 "Priority generation",
                 "5 GB media storage",

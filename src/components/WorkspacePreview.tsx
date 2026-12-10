@@ -214,7 +214,7 @@ export function WorkspacePreview() {
                     phase === "ready" ? "text-ink" : "text-muted-foreground"
                   }`}
                 >
-                  {phase === "ready" ? "✓ Draft ready · voice match" : "Tone · authoritative"}
+                  {phase === "ready" ? "✓ Draft ready · in your style" : "Tone · authoritative"}
                 </span>
                 <div
                   className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-ink text-surface text-[13px] font-medium shrink-0 transition-opacity duration-300 ${

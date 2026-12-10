@@ -24,7 +24,8 @@ CREATE TABLE public.profiles (
   user_id UUID NOT NULL UNIQUE REFERENCES auth.users(id) ON DELETE CASCADE,
   display_name TEXT,
   avatar_url TEXT,
-  voice_notes TEXT,
+  writing_instructions TEXT NOT NULL DEFAULT ''
+    CHECK (char_length(writing_instructions) <= 1500),
   created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
   updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
 );

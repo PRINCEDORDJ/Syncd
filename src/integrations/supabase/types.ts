@@ -419,8 +419,7 @@ export type Database = {
           id: string;
           updated_at: string;
           user_id: string;
-          voice_notes: string | null;
-          voice_profile: Json | null;
+          writing_instructions: string;
         };
         Insert: {
           active_workspace_id?: string | null;
@@ -430,8 +429,7 @@ export type Database = {
           id?: string;
           updated_at?: string;
           user_id: string;
-          voice_notes?: string | null;
-          voice_profile?: Json | null;
+          writing_instructions?: string;
         };
         Update: {
           active_workspace_id?: string | null;
@@ -441,8 +439,7 @@ export type Database = {
           id?: string;
           updated_at?: string;
           user_id?: string;
-          voice_notes?: string | null;
-          voice_profile?: Json | null;
+          writing_instructions?: string;
         };
         Relationships: [
           {

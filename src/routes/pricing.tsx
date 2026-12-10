@@ -69,7 +69,7 @@ const tiers: TierDef[] = [
     description: "For creators who post weekly.",
     features: [
       "150 credits every month",
-      "Voice map — calibrate it from your own posts",
+      "Top-up credits when a big week needs more",
       "Scheduling — queue posts for the perfect moment",
       "Priority generation — no waiting in line",
       "5 GB media storage",
@@ -87,7 +87,7 @@ const tiers: TierDef[] = [
       "350 credits per seat, pooled across the team",
       "Shared draft library — everyone drafts in one place",
       "Review before publish — nothing goes live unvetted",
-      "Consistent voice for every teammate",
+      "Up to 10 LinkedIn accounts",
       "20 GB media storage",
     ],
     cta: "Get Teams",
@@ -404,7 +404,7 @@ function PricingPage() {
           </section>
 
           <p className="mt-8 text-center text-[13px] text-muted-foreground">
-            Free forever for solo drafts. Pay only when you need scheduling, voice matching, or a
+            Free forever for solo drafts. Pay only when you need scheduling, more credits, or a
             team to draft alongside you.
           </p>
 

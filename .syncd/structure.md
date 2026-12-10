@@ -44,6 +44,7 @@ ssyncd/
 │   │   │   └── WorkspaceSkeleton.tsx
 │   │   ├── settings/         # Settings page components
 │   │   │   ├── ui-primitives.tsx
+│   │   │   ├── WritingInstructionsSection.tsx # Free-form writing rules (all plans)
 │   │   │   └── WorkspacesSettingsPanel.tsx
 │   │   ├── workspace/        # Workspace workspace UI
 │   │   │   ├── AiChatPanel.tsx
@@ -53,7 +54,8 @@ ssyncd/
 │   │   │   ├── DraftList.tsx
 │   │   │   ├── MobileTabs.tsx
 │   │   │   ├── Sidebar.tsx
-│   │   │   └── SidebarShell.tsx
+│   │   │   ├── SidebarShell.tsx
+│   │   │   └── WritingRulesPill.tsx      # Composer status pill → settings section
 │   │   ├── BrandMark.tsx     # Brand logo component
 │   │   ├── ConfirmDialog.tsx # Reusable confirmation dialog
 │   │   ├── CreditBanner.tsx  # Credit-limit banner in workspace
@@ -140,7 +142,7 @@ ssyncd/
 
 # Database Schema Overview
 
-- **profiles**: User profiles (display name, avatar, preferences, voice style).
+- **profiles**: User profiles (display name, avatar, preferences). Also holds `writing_instructions` (free text, ≤1,500 chars, default `''`) — the user's standing rules for every generated post, applied on all plans. Owner-only RLS; removed with the account via `ON DELETE CASCADE`.
 - **drafts**: Generated and saved posts with title, content, media, publish status, schedule metadata, `media_bytes`, and `workspace_id`.
 - **images**: LinkedIn-ready uploaded images (legacy path + alt text).
 - **subscriptions**: User subscription records with plan, status, billing metadata, and period info.
@@ -162,6 +164,11 @@ ssyncd/
 - **publish_scheduled_post**: Scheduler RPC invoked by the public scheduler route.
 
 # Recent Changes
+
+## 2026-12-10
+
+- **Writing Instructions**: Added `profiles.writing_instructions` (free text, max 1,500 chars, default `''`) via migration `20261210000000_profiles_writing_instructions.sql`. Settings → Profile gained a "How should Syncd write your posts?" section (`WritingInstructionsSection.tsx`) with a live counter and Save, available on every plan including Free; an empty box turns the feature off. `ChatInputBar` shows a quiet "Writing rules: On" / "Add writing rules" pill linking to it. `api.generate.ts` reads the authenticated caller's own instructions server-side (never from the request body), strips control characters, and appends them to the **post-mode** system prompt only — Ask mode and empty instructions leave requests unchanged. Privacy Policy updated.
+- **Voice Map Removed**: Dropped the structured voice map (`profiles.voice_profile`), legacy `voice_notes`, the settings "Voice map" section, `src/lib/voice-profile.ts`, and `POST /api/voice/calibrate` (migration `20261210000100_drop_voice_map_columns.sql`, destructive). Also removed the `voiceMapping` plan flag, voice gating in `api.generate.ts` (which no longer resolves the plan or roles per generation), and the voice-map bullets/claims in pricing, `PlanTiers`, `WorkspacePreview`, and the README. Chat voice dictation/transcription (`/api/transcribe`) is unchanged.
 
 ## 2026-09-17
 

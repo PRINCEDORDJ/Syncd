@@ -49,7 +49,7 @@ export const Route = createFileRoute("/settings")({
   head: () => ({
     meta: [
       { title: "Settings — Syncd" },
-      { name: "description", content: "Manage your profile, voice, and LinkedIn connection." },
+      { name: "description", content: "Manage your profile, writing instructions, and LinkedIn connection." },
     ],
   }),
   component: SettingsGate,
@@ -296,9 +296,7 @@ function SettingsPage() {
             </TabsList>
 
             <TabsContent value="profile" className="mt-0">
-              {user && (
-                <ProfileSettingsPanel user={user} effectivePlan={effectivePlan} isAdmin={isAdmin} />
-              )}
+              {user && <ProfileSettingsPanel user={user} />}
             </TabsContent>
 
             <TabsContent value="linkedin" className="mt-0">
