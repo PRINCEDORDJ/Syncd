@@ -1,10 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { supabaseAdmin } from "@/lib/supabase-admin.server";
-import { publishToLinkedIn } from "@/lib/linkedin-publish.server";
-import {
-  recordPublishedPost,
-  refreshLinkedInPostStats,
-} from "@/lib/linkedin-stats.server";
+import { publishToLinkedIn, type PublishVideo } from "@/lib/linkedin-publish.server";
+import { cleanupAbandonedMedia, parseLegacyVideos } from "@/lib/media.server";
+import { isLinkedInPublishableVideoMime, LINKEDIN_NON_MP4_MESSAGE } from "@/lib/video-media";
+import { recordPublishedPost, refreshLinkedInPostStats } from "@/lib/linkedin-stats.server";
 
 export const Route = createFileRoute("/api/public/scheduler")({
   server: {
@@ -24,7 +23,11 @@ export const Route = createFileRoute("/api/public/scheduler")({
         }
 
         // Cleanup any expired LinkedIn connections (triggers Realtime DELETE events)
-        await supabaseAdmin.rpc("expire_linkedin_connections" as any);
+        await supabaseAdmin.rpc("expire_linkedin_connections");
+
+        // Abort abandoned R2 uploads, release stale reservations, and retry
+        // pending object deletions. Best-effort and bounded per tick.
+        const mediaCleanup = await cleanupAbandonedMedia();
 
         // Best-effort refresh of engagement stats for recently published posts.
         // Bounded (≤5 API calls/tick) and never blocks publishing below.
@@ -33,7 +36,9 @@ export const Route = createFileRoute("/api/public/scheduler")({
         const nowIso = new Date().toISOString();
         const { data: due, error } = await supabaseAdmin
           .from("drafts")
-          .select("id, user_id, content, images, linkedin_connection_id")
+          .select(
+            "id, user_id, content, images, attachments, videos, linkedin_connection_id, workspace_id",
+          )
           .in("schedule_status", ["scheduled", "pending"])
           .lte("scheduled_at", nowIso)
           .limit(20);
@@ -46,6 +51,7 @@ export const Route = createFileRoute("/api/public/scheduler")({
             processed: 0,
             expiredCleaned: true,
             statsRefreshed: stats.refreshed,
+            mediaCleanup,
           });
         }
 
@@ -64,11 +70,46 @@ export const Route = createFileRoute("/api/public/scheduler")({
 
           try {
             const imgs = Array.isArray(d.images) ? (d.images as string[]) : [];
+            const attachments = Array.isArray(d.attachments) ? d.attachments : [];
+            if (parseLegacyVideos(d.videos).length > 0) {
+              throw new Error(
+                "This scheduled post contains a legacy video that can’t be published. Remove it and upload the video as a new file first.",
+              );
+            }
             const connId =
               typeof d.linkedin_connection_id === "string" && d.linkedin_connection_id
                 ? d.linkedin_connection_id
                 : null;
-            const result = await publishToLinkedIn(d.user_id, d.content, imgs, connId);
+
+            const { data: videoRow } = await supabaseAdmin
+              .from("media_assets")
+              .select(
+                "id, storage_key, size_bytes, declared_size, verified_mime, declared_mime, original_name",
+              )
+              .eq("draft_id", d.id)
+              .eq("workspace_id", d.workspace_id)
+              .eq("status", "ready")
+              .maybeSingle();
+            const video: PublishVideo | null =
+              videoRow && videoRow.storage_key
+                ? {
+                    id: videoRow.id,
+                    storageKey: videoRow.storage_key,
+                    size: Number(videoRow.size_bytes ?? videoRow.declared_size),
+                    mime: videoRow.verified_mime ?? videoRow.declared_mime,
+                    name: videoRow.original_name,
+                  }
+                : null;
+            if (video && (imgs.length > 0 || attachments.length > 0)) {
+              throw new Error(
+                "Scheduled video posts cannot also contain images or attached files.",
+              );
+            }
+            if (video && !isLinkedInPublishableVideoMime(video.mime)) {
+              throw new Error(LINKEDIN_NON_MP4_MESSAGE);
+            }
+
+            const result = await publishToLinkedIn(d.user_id, d.content, imgs, connId, video);
             if (result.ok) {
               ok++;
               // Persist the returned post id (normalized to a full URN) and
@@ -117,6 +158,7 @@ export const Route = createFileRoute("/api/public/scheduler")({
           published: ok,
           failed,
           statsRefreshed: stats.refreshed,
+          mediaCleanup,
         });
       },
     },

@@ -27,14 +27,25 @@ import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as ApiGenerateRouteImport } from './routes/api.generate'
 import { Route as ApiTranscribeRouteImport } from './routes/api.transcribe'
+import { Route as ApiAccountDeleteRouteImport } from './routes/api.account.delete'
+import { Route as ApiDraftsDeleteRouteImport } from './routes/api.drafts.delete'
 import { Route as ApiLinkedinCallbackRouteImport } from './routes/api.linkedin.callback'
 import { Route as ApiLinkedinDisconnectRouteImport } from './routes/api.linkedin.disconnect'
 import { Route as ApiLinkedinPublishRouteImport } from './routes/api.linkedin.publish'
 import { Route as ApiLinkedinStartRouteImport } from './routes/api.linkedin.start'
+import { Route as ApiMediaAbortRouteImport } from './routes/api.media.abort'
+import { Route as ApiMediaAttachRouteImport } from './routes/api.media.attach'
+import { Route as ApiMediaCompleteRouteImport } from './routes/api.media.complete'
+import { Route as ApiMediaDeleteRouteImport } from './routes/api.media.delete'
+import { Route as ApiMediaDeleteLegacyRouteImport } from './routes/api.media.delete-legacy'
+import { Route as ApiMediaListRouteImport } from './routes/api.media.list'
+import { Route as ApiMediaPreviewRouteImport } from './routes/api.media.preview'
+import { Route as ApiMediaUploadRouteImport } from './routes/api.media.upload'
 import { Route as ApiPolarCheckoutRouteImport } from './routes/api.polar.checkout'
 import { Route as ApiPolarPortalRouteImport } from './routes/api.polar.portal'
 import { Route as ApiPublicSchedulerRouteImport } from './routes/api.public.scheduler'
 import { Route as ApiWorkspaceInviteRouteImport } from './routes/api.workspace.invite'
+import { Route as ApiWorkspacesDeleteRouteImport } from './routes/api.workspaces.delete'
 import { Route as ApiPublicPolarWebhookRouteImport } from './routes/api.public.polar.webhook'
 
 const IndexRoute = IndexRouteImport.update({
@@ -127,6 +138,16 @@ const ApiTranscribeRoute = ApiTranscribeRouteImport.update({
   path: '/api/transcribe',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAccountDeleteRoute = ApiAccountDeleteRouteImport.update({
+  id: '/api/account/delete',
+  path: '/api/account/delete',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDraftsDeleteRoute = ApiDraftsDeleteRouteImport.update({
+  id: '/api/drafts/delete',
+  path: '/api/drafts/delete',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiLinkedinCallbackRoute = ApiLinkedinCallbackRouteImport.update({
   id: '/api/linkedin/callback',
   path: '/api/linkedin/callback',
@@ -147,6 +168,46 @@ const ApiLinkedinStartRoute = ApiLinkedinStartRouteImport.update({
   path: '/api/linkedin/start',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMediaAbortRoute = ApiMediaAbortRouteImport.update({
+  id: '/api/media/abort',
+  path: '/api/media/abort',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMediaAttachRoute = ApiMediaAttachRouteImport.update({
+  id: '/api/media/attach',
+  path: '/api/media/attach',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMediaCompleteRoute = ApiMediaCompleteRouteImport.update({
+  id: '/api/media/complete',
+  path: '/api/media/complete',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMediaDeleteRoute = ApiMediaDeleteRouteImport.update({
+  id: '/api/media/delete',
+  path: '/api/media/delete',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMediaDeleteLegacyRoute = ApiMediaDeleteLegacyRouteImport.update({
+  id: '/api/media/delete-legacy',
+  path: '/api/media/delete-legacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMediaListRoute = ApiMediaListRouteImport.update({
+  id: '/api/media/list',
+  path: '/api/media/list',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMediaPreviewRoute = ApiMediaPreviewRouteImport.update({
+  id: '/api/media/preview',
+  path: '/api/media/preview',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMediaUploadRoute = ApiMediaUploadRouteImport.update({
+  id: '/api/media/upload',
+  path: '/api/media/upload',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPolarCheckoutRoute = ApiPolarCheckoutRouteImport.update({
   id: '/api/polar/checkout',
   path: '/api/polar/checkout',
@@ -165,6 +226,11 @@ const ApiPublicSchedulerRoute = ApiPublicSchedulerRouteImport.update({
 const ApiWorkspaceInviteRoute = ApiWorkspaceInviteRouteImport.update({
   id: '/api/workspace/invite',
   path: '/api/workspace/invite',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWorkspacesDeleteRoute = ApiWorkspacesDeleteRouteImport.update({
+  id: '/api/workspaces/delete',
+  path: '/api/workspaces/delete',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPublicPolarWebhookRoute = ApiPublicPolarWebhookRouteImport.update({
@@ -192,14 +258,25 @@ export interface FileRoutesByFullPath {
   '/terms': typeof TermsRoute
   '/api/generate': typeof ApiGenerateRoute
   '/api/transcribe': typeof ApiTranscribeRoute
+  '/api/account/delete': typeof ApiAccountDeleteRoute
+  '/api/drafts/delete': typeof ApiDraftsDeleteRoute
   '/api/linkedin/callback': typeof ApiLinkedinCallbackRoute
   '/api/linkedin/disconnect': typeof ApiLinkedinDisconnectRoute
   '/api/linkedin/publish': typeof ApiLinkedinPublishRoute
   '/api/linkedin/start': typeof ApiLinkedinStartRoute
+  '/api/media/abort': typeof ApiMediaAbortRoute
+  '/api/media/attach': typeof ApiMediaAttachRoute
+  '/api/media/complete': typeof ApiMediaCompleteRoute
+  '/api/media/delete': typeof ApiMediaDeleteRoute
+  '/api/media/delete-legacy': typeof ApiMediaDeleteLegacyRoute
+  '/api/media/list': typeof ApiMediaListRoute
+  '/api/media/preview': typeof ApiMediaPreviewRoute
+  '/api/media/upload': typeof ApiMediaUploadRoute
   '/api/polar/checkout': typeof ApiPolarCheckoutRoute
   '/api/polar/portal': typeof ApiPolarPortalRoute
   '/api/public/scheduler': typeof ApiPublicSchedulerRoute
   '/api/workspace/invite': typeof ApiWorkspaceInviteRoute
+  '/api/workspaces/delete': typeof ApiWorkspacesDeleteRoute
   '/api/public/polar/webhook': typeof ApiPublicPolarWebhookRoute
 }
 export interface FileRoutesByTo {
@@ -221,14 +298,25 @@ export interface FileRoutesByTo {
   '/terms': typeof TermsRoute
   '/api/generate': typeof ApiGenerateRoute
   '/api/transcribe': typeof ApiTranscribeRoute
+  '/api/account/delete': typeof ApiAccountDeleteRoute
+  '/api/drafts/delete': typeof ApiDraftsDeleteRoute
   '/api/linkedin/callback': typeof ApiLinkedinCallbackRoute
   '/api/linkedin/disconnect': typeof ApiLinkedinDisconnectRoute
   '/api/linkedin/publish': typeof ApiLinkedinPublishRoute
   '/api/linkedin/start': typeof ApiLinkedinStartRoute
+  '/api/media/abort': typeof ApiMediaAbortRoute
+  '/api/media/attach': typeof ApiMediaAttachRoute
+  '/api/media/complete': typeof ApiMediaCompleteRoute
+  '/api/media/delete': typeof ApiMediaDeleteRoute
+  '/api/media/delete-legacy': typeof ApiMediaDeleteLegacyRoute
+  '/api/media/list': typeof ApiMediaListRoute
+  '/api/media/preview': typeof ApiMediaPreviewRoute
+  '/api/media/upload': typeof ApiMediaUploadRoute
   '/api/polar/checkout': typeof ApiPolarCheckoutRoute
   '/api/polar/portal': typeof ApiPolarPortalRoute
   '/api/public/scheduler': typeof ApiPublicSchedulerRoute
   '/api/workspace/invite': typeof ApiWorkspaceInviteRoute
+  '/api/workspaces/delete': typeof ApiWorkspacesDeleteRoute
   '/api/public/polar/webhook': typeof ApiPublicPolarWebhookRoute
 }
 export interface FileRoutesById {
@@ -251,14 +339,25 @@ export interface FileRoutesById {
   '/terms': typeof TermsRoute
   '/api/generate': typeof ApiGenerateRoute
   '/api/transcribe': typeof ApiTranscribeRoute
+  '/api/account/delete': typeof ApiAccountDeleteRoute
+  '/api/drafts/delete': typeof ApiDraftsDeleteRoute
   '/api/linkedin/callback': typeof ApiLinkedinCallbackRoute
   '/api/linkedin/disconnect': typeof ApiLinkedinDisconnectRoute
   '/api/linkedin/publish': typeof ApiLinkedinPublishRoute
   '/api/linkedin/start': typeof ApiLinkedinStartRoute
+  '/api/media/abort': typeof ApiMediaAbortRoute
+  '/api/media/attach': typeof ApiMediaAttachRoute
+  '/api/media/complete': typeof ApiMediaCompleteRoute
+  '/api/media/delete': typeof ApiMediaDeleteRoute
+  '/api/media/delete-legacy': typeof ApiMediaDeleteLegacyRoute
+  '/api/media/list': typeof ApiMediaListRoute
+  '/api/media/preview': typeof ApiMediaPreviewRoute
+  '/api/media/upload': typeof ApiMediaUploadRoute
   '/api/polar/checkout': typeof ApiPolarCheckoutRoute
   '/api/polar/portal': typeof ApiPolarPortalRoute
   '/api/public/scheduler': typeof ApiPublicSchedulerRoute
   '/api/workspace/invite': typeof ApiWorkspaceInviteRoute
+  '/api/workspaces/delete': typeof ApiWorkspacesDeleteRoute
   '/api/public/polar/webhook': typeof ApiPublicPolarWebhookRoute
 }
 export interface FileRouteTypes {
@@ -282,14 +381,25 @@ export interface FileRouteTypes {
     | '/terms'
     | '/api/generate'
     | '/api/transcribe'
+    | '/api/account/delete'
+    | '/api/drafts/delete'
     | '/api/linkedin/callback'
     | '/api/linkedin/disconnect'
     | '/api/linkedin/publish'
     | '/api/linkedin/start'
+    | '/api/media/abort'
+    | '/api/media/attach'
+    | '/api/media/complete'
+    | '/api/media/delete'
+    | '/api/media/delete-legacy'
+    | '/api/media/list'
+    | '/api/media/preview'
+    | '/api/media/upload'
     | '/api/polar/checkout'
     | '/api/polar/portal'
     | '/api/public/scheduler'
     | '/api/workspace/invite'
+    | '/api/workspaces/delete'
     | '/api/public/polar/webhook'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -311,14 +421,25 @@ export interface FileRouteTypes {
     | '/terms'
     | '/api/generate'
     | '/api/transcribe'
+    | '/api/account/delete'
+    | '/api/drafts/delete'
     | '/api/linkedin/callback'
     | '/api/linkedin/disconnect'
     | '/api/linkedin/publish'
     | '/api/linkedin/start'
+    | '/api/media/abort'
+    | '/api/media/attach'
+    | '/api/media/complete'
+    | '/api/media/delete'
+    | '/api/media/delete-legacy'
+    | '/api/media/list'
+    | '/api/media/preview'
+    | '/api/media/upload'
     | '/api/polar/checkout'
     | '/api/polar/portal'
     | '/api/public/scheduler'
     | '/api/workspace/invite'
+    | '/api/workspaces/delete'
     | '/api/public/polar/webhook'
   id:
     | '__root__'
@@ -340,14 +461,25 @@ export interface FileRouteTypes {
     | '/terms'
     | '/api/generate'
     | '/api/transcribe'
+    | '/api/account/delete'
+    | '/api/drafts/delete'
     | '/api/linkedin/callback'
     | '/api/linkedin/disconnect'
     | '/api/linkedin/publish'
     | '/api/linkedin/start'
+    | '/api/media/abort'
+    | '/api/media/attach'
+    | '/api/media/complete'
+    | '/api/media/delete'
+    | '/api/media/delete-legacy'
+    | '/api/media/list'
+    | '/api/media/preview'
+    | '/api/media/upload'
     | '/api/polar/checkout'
     | '/api/polar/portal'
     | '/api/public/scheduler'
     | '/api/workspace/invite'
+    | '/api/workspaces/delete'
     | '/api/public/polar/webhook'
   fileRoutesById: FileRoutesById
 }
@@ -370,14 +502,25 @@ export interface RootRouteChildren {
   TermsRoute: typeof TermsRoute
   ApiGenerateRoute: typeof ApiGenerateRoute
   ApiTranscribeRoute: typeof ApiTranscribeRoute
+  ApiAccountDeleteRoute: typeof ApiAccountDeleteRoute
+  ApiDraftsDeleteRoute: typeof ApiDraftsDeleteRoute
   ApiLinkedinCallbackRoute: typeof ApiLinkedinCallbackRoute
   ApiLinkedinDisconnectRoute: typeof ApiLinkedinDisconnectRoute
   ApiLinkedinPublishRoute: typeof ApiLinkedinPublishRoute
   ApiLinkedinStartRoute: typeof ApiLinkedinStartRoute
+  ApiMediaAbortRoute: typeof ApiMediaAbortRoute
+  ApiMediaAttachRoute: typeof ApiMediaAttachRoute
+  ApiMediaCompleteRoute: typeof ApiMediaCompleteRoute
+  ApiMediaDeleteRoute: typeof ApiMediaDeleteRoute
+  ApiMediaDeleteLegacyRoute: typeof ApiMediaDeleteLegacyRoute
+  ApiMediaListRoute: typeof ApiMediaListRoute
+  ApiMediaPreviewRoute: typeof ApiMediaPreviewRoute
+  ApiMediaUploadRoute: typeof ApiMediaUploadRoute
   ApiPolarCheckoutRoute: typeof ApiPolarCheckoutRoute
   ApiPolarPortalRoute: typeof ApiPolarPortalRoute
   ApiPublicSchedulerRoute: typeof ApiPublicSchedulerRoute
   ApiWorkspaceInviteRoute: typeof ApiWorkspaceInviteRoute
+  ApiWorkspacesDeleteRoute: typeof ApiWorkspacesDeleteRoute
   ApiPublicPolarWebhookRoute: typeof ApiPublicPolarWebhookRoute
 }
 
@@ -509,6 +652,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTranscribeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/account/delete': {
+      id: '/api/account/delete'
+      path: '/api/account/delete'
+      fullPath: '/api/account/delete'
+      preLoaderRoute: typeof ApiAccountDeleteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/drafts/delete': {
+      id: '/api/drafts/delete'
+      path: '/api/drafts/delete'
+      fullPath: '/api/drafts/delete'
+      preLoaderRoute: typeof ApiDraftsDeleteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/linkedin/callback': {
       id: '/api/linkedin/callback'
       path: '/api/linkedin/callback'
@@ -537,6 +694,62 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiLinkedinStartRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/media/abort': {
+      id: '/api/media/abort'
+      path: '/api/media/abort'
+      fullPath: '/api/media/abort'
+      preLoaderRoute: typeof ApiMediaAbortRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/media/attach': {
+      id: '/api/media/attach'
+      path: '/api/media/attach'
+      fullPath: '/api/media/attach'
+      preLoaderRoute: typeof ApiMediaAttachRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/media/complete': {
+      id: '/api/media/complete'
+      path: '/api/media/complete'
+      fullPath: '/api/media/complete'
+      preLoaderRoute: typeof ApiMediaCompleteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/media/delete': {
+      id: '/api/media/delete'
+      path: '/api/media/delete'
+      fullPath: '/api/media/delete'
+      preLoaderRoute: typeof ApiMediaDeleteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/media/delete-legacy': {
+      id: '/api/media/delete-legacy'
+      path: '/api/media/delete-legacy'
+      fullPath: '/api/media/delete-legacy'
+      preLoaderRoute: typeof ApiMediaDeleteLegacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/media/list': {
+      id: '/api/media/list'
+      path: '/api/media/list'
+      fullPath: '/api/media/list'
+      preLoaderRoute: typeof ApiMediaListRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/media/preview': {
+      id: '/api/media/preview'
+      path: '/api/media/preview'
+      fullPath: '/api/media/preview'
+      preLoaderRoute: typeof ApiMediaPreviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/media/upload': {
+      id: '/api/media/upload'
+      path: '/api/media/upload'
+      fullPath: '/api/media/upload'
+      preLoaderRoute: typeof ApiMediaUploadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/polar/checkout': {
       id: '/api/polar/checkout'
       path: '/api/polar/checkout'
@@ -563,6 +776,13 @@ declare module '@tanstack/react-router' {
       path: '/api/workspace/invite'
       fullPath: '/api/workspace/invite'
       preLoaderRoute: typeof ApiWorkspaceInviteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/workspaces/delete': {
+      id: '/api/workspaces/delete'
+      path: '/api/workspaces/delete'
+      fullPath: '/api/workspaces/delete'
+      preLoaderRoute: typeof ApiWorkspacesDeleteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/polar/webhook': {
@@ -594,14 +814,25 @@ const rootRouteChildren: RootRouteChildren = {
   TermsRoute: TermsRoute,
   ApiGenerateRoute: ApiGenerateRoute,
   ApiTranscribeRoute: ApiTranscribeRoute,
+  ApiAccountDeleteRoute: ApiAccountDeleteRoute,
+  ApiDraftsDeleteRoute: ApiDraftsDeleteRoute,
   ApiLinkedinCallbackRoute: ApiLinkedinCallbackRoute,
   ApiLinkedinDisconnectRoute: ApiLinkedinDisconnectRoute,
   ApiLinkedinPublishRoute: ApiLinkedinPublishRoute,
   ApiLinkedinStartRoute: ApiLinkedinStartRoute,
+  ApiMediaAbortRoute: ApiMediaAbortRoute,
+  ApiMediaAttachRoute: ApiMediaAttachRoute,
+  ApiMediaCompleteRoute: ApiMediaCompleteRoute,
+  ApiMediaDeleteRoute: ApiMediaDeleteRoute,
+  ApiMediaDeleteLegacyRoute: ApiMediaDeleteLegacyRoute,
+  ApiMediaListRoute: ApiMediaListRoute,
+  ApiMediaPreviewRoute: ApiMediaPreviewRoute,
+  ApiMediaUploadRoute: ApiMediaUploadRoute,
   ApiPolarCheckoutRoute: ApiPolarCheckoutRoute,
   ApiPolarPortalRoute: ApiPolarPortalRoute,
   ApiPublicSchedulerRoute: ApiPublicSchedulerRoute,
   ApiWorkspaceInviteRoute: ApiWorkspaceInviteRoute,
+  ApiWorkspacesDeleteRoute: ApiWorkspacesDeleteRoute,
   ApiPublicPolarWebhookRoute: ApiPublicPolarWebhookRoute,
 }
 export const routeTree = rootRouteImport

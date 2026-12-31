@@ -12,8 +12,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
-import { ChevronDown, Check, PanelRightOpen, ImagePlus, Paperclip } from "lucide-react";
+import { ChevronDown, Check, PanelRightOpen, ImagePlus, Paperclip, Video } from "lucide-react";
 import { MAX_IMAGES, MAX_ATTACHMENTS } from "@/lib/image-validation";
+import { VIDEO_FILE_ACCEPT } from "@/lib/video-media";
 import {
   MAX_MESSAGE_ATTACHMENTS,
   MAX_MESSAGE_IMAGES,
@@ -57,8 +58,12 @@ export function AppShell() {
     attachmentsPreparing,
     images,
     attachments,
+    videos,
+    legacyVideos,
+    videoUploads,
     handleFiles,
     handleAttachFiles,
+    handleVideoFiles,
     handleMessageFiles,
     aiMode,
     editingMessageId,
@@ -73,6 +78,7 @@ export function AppShell() {
   const prevMsgCountRef = useRef(0);
   const mobileImageInputRef = useRef<HTMLInputElement | null>(null);
   const mobileAttachInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileVideoInputRef = useRef<HTMLInputElement | null>(null);
   // Which tab the picker was opened from — decides Canvas media vs chat attachment.
   const mobilePickTargetRef = useRef<WorkspaceTab>("canvas");
   // Pinned mobile textarea — focused when a chat suggestion is picked.
@@ -127,14 +133,18 @@ export function AppShell() {
   const chatDocumentCount = pendingAttachments.filter((a) => a.kind === "document").length;
   const headerImageCount = isChatTab ? chatImageCount : images.length;
   const headerDocumentCount = isChatTab ? chatDocumentCount : attachments.length;
+  const hasCanvasVideo = videos.length > 0 || legacyVideos.length > 0;
+  const hasPendingVideoUpload = videoUploads.length > 0;
   const headerImageDisabled = isChatTab
     ? attachmentsPreparing ||
       chatImageCount >= MAX_MESSAGE_IMAGES ||
       pendingAttachments.length >= MAX_MESSAGE_ATTACHMENTS
-    : images.length >= MAX_IMAGES;
+    : images.length >= MAX_IMAGES || hasCanvasVideo || hasPendingVideoUpload;
   const headerDocumentDisabled = isChatTab
     ? attachmentsPreparing || pendingAttachments.length >= MAX_MESSAGE_ATTACHMENTS
-    : attachments.length >= MAX_ATTACHMENTS;
+    : attachments.length >= MAX_ATTACHMENTS || hasCanvasVideo || hasPendingVideoUpload;
+  const headerVideoDisabled =
+    hasCanvasVideo || hasPendingVideoUpload || images.length > 0 || attachments.length > 0;
   const chatDocumentAccept = ALLOWED_MESSAGE_DOCUMENT_EXTENSIONS.join(",");
   const canvasDocumentAccept = ".pdf,.doc,.docx,.csv,.txt,.xls,.xlsx,.ppt,.pptx";
 
@@ -145,6 +155,9 @@ export function AppShell() {
   const openMobileDocumentPicker = () => {
     mobilePickTargetRef.current = activeTab;
     mobileAttachInputRef.current?.click();
+  };
+  const openMobileVideoPicker = () => {
+    mobileVideoInputRef.current?.click();
   };
 
   return (
@@ -216,6 +229,16 @@ export function AppShell() {
               if (mobileAttachInputRef.current) mobileAttachInputRef.current.value = "";
             }}
           />
+          <input
+            ref={mobileVideoInputRef}
+            type="file"
+            accept={VIDEO_FILE_ACCEPT}
+            className="hidden"
+            onChange={(e) => {
+              void handleVideoFiles(e.target.files);
+              if (mobileVideoInputRef.current) mobileVideoInputRef.current.value = "";
+            }}
+          />
 
           <div className="flex items-center gap-1 shrink-0">
             <button
@@ -223,11 +246,13 @@ export function AppShell() {
               onClick={openMobileImagePicker}
               disabled={headerImageDisabled}
               title={
-                headerImageDisabled
-                  ? "Image limit reached"
-                  : isChatTab
-                    ? "Add image to chat"
-                    : "Upload images"
+                !isChatTab && (hasCanvasVideo || hasPendingVideoUpload)
+                  ? "Remove the video to add images"
+                  : headerImageDisabled
+                    ? "Image limit reached"
+                    : isChatTab
+                      ? "Add image to chat"
+                      : "Upload images"
               }
               aria-label={isChatTab ? "Add image to chat" : "Upload images"}
               className="relative size-7 inline-flex items-center justify-center rounded-md border border-border bg-subtle/40 hover:bg-subtle text-ink transition-colors disabled:opacity-40"
@@ -245,11 +270,13 @@ export function AppShell() {
               onClick={openMobileDocumentPicker}
               disabled={headerDocumentDisabled}
               title={
-                headerDocumentDisabled
-                  ? "Attachment limit reached"
-                  : isChatTab
-                    ? "Attach file to chat"
-                    : "Attach file"
+                !isChatTab && (hasCanvasVideo || hasPendingVideoUpload)
+                  ? "Remove the video to attach files"
+                  : headerDocumentDisabled
+                    ? "Attachment limit reached"
+                    : isChatTab
+                      ? "Attach file to chat"
+                      : "Attach file"
               }
               aria-label={isChatTab ? "Attach file to chat" : "Attach file"}
               className="relative size-7 inline-flex items-center justify-center rounded-md border border-border bg-subtle/40 hover:bg-subtle text-ink transition-colors disabled:opacity-40"
@@ -261,6 +288,27 @@ export function AppShell() {
                 </span>
               )}
             </button>
+
+            {!isChatTab && (
+              <button
+                type="button"
+                onClick={openMobileVideoPicker}
+                disabled={headerVideoDisabled}
+                title={
+                  hasPendingVideoUpload
+                    ? "Video upload in progress"
+                    : hasCanvasVideo
+                      ? "Only one video per post"
+                      : images.length > 0 || attachments.length > 0
+                        ? "Remove images and files to add a video"
+                        : "Upload video"
+                }
+                aria-label="Upload video"
+                className="relative size-7 inline-flex items-center justify-center rounded-md border border-border bg-subtle/40 hover:bg-subtle text-ink transition-colors disabled:opacity-40"
+              >
+                <Video className="size-3.5" />
+              </button>
+            )}
 
             <DropdownMenu>
               <DropdownMenuTrigger

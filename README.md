@@ -22,8 +22,8 @@
   - _Post_ — generate and refine the draft directly on the canvas.
 - **Voice input in chat** — record a voice note from the input bar; it is transcribed server-side with Gemini and dropped into the input for review before sending.
 - Real-time SSE streaming generation (`/api/generate`) with credit consumption & automatic refund handling.
-- Rich media management: image carousel, document attachments, and video uploads with validation and storage tracking.
-- Instant auto-saving drafts and one-click publishing to LinkedIn.
+- Rich media management: image carousel, document attachments, and private **Cloudflare R2 video uploads** (one video per post in any video format, direct browser-to-R2 with progress, cancel, retry, live preview, and quota reservations; publishing to LinkedIn requires MP4).
+- Instant auto-saving drafts and one-click publishing to LinkedIn — including streamed video uploads to LinkedIn’s Videos API.
 
 ### Saved Posts Library (`/drafts`)
 
@@ -56,6 +56,7 @@
 | Framework               | [TanStack Start v1](https://tanstack.com/start) (Vite 7 + TanStack Router, React 19, SSR file routes)                |
 | Styling                 | [Tailwind CSS v4](https://tailwindcss.com/) + shadcn-style UI (Radix primitives)                                     |
 | Database & Auth         | [Supabase](https://supabase.com/) — PostgreSQL, Row Level Security, Realtime, Auth, Storage                          |
+| Video Storage           | [Cloudflare R2](https://developers.cloudflare.com/r2/) — private bucket, S3 API, presigned direct uploads/ranges     |
 | Billing & Subscriptions | [Polar](https://polar.sh/) — checkout, customer portal, webhooks                                                     |
 | Email                   | [Resend](https://resend.com/) — workspace invite emails                                                              |
 | AI Generation           | OpenAI-compatible streaming ([AI SDK](https://sdk.vercel.ai/)) or Google Gemini, routed server-side by `AI_PROVIDER` |
@@ -66,15 +67,19 @@
 
 ## 📡 API Endpoints
 
-| Endpoint                                                           | Purpose                                                                               |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `POST /api/generate`                                               | Streaming AI generation (assistant chat & post generator), credit-aware, SSE response |
-| `POST /api/transcribe`                                             | Voice-note transcription with Gemini (authenticated, base64 audio)                    |
-| `POST /api/linkedin/start` / `callback` / `publish` / `disconnect` | LinkedIn OAuth & publishing                                                           |
-| `POST /api/polar/checkout` / `portal`                              | Polar subscription checkout & customer portal                                         |
-| `POST /api/public/polar/webhook`                                   | Polar billing webhooks                                                                |
-| `POST /api/public/scheduler`                                       | Publishing scheduler tick (guarded by a shared `apikey` header; triggered externally) |
-| `POST /api/workspace/invite`                                       | Team member invitations                                                               |
+| Endpoint                                                           | Purpose                                                                                 |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `POST /api/generate`                                               | Streaming AI generation (assistant chat & post generator), credit-aware, SSE response   |
+| `POST /api/transcribe`                                             | Voice-note transcription with Gemini (authenticated, base64 audio)                      |
+| `POST /api/linkedin/start` / `callback` / `publish` / `disconnect` | LinkedIn OAuth & publishing                                                             |
+| `POST /api/polar/checkout` / `portal`                              | Polar subscription checkout & customer portal                                           |
+| `POST /api/public/polar/webhook`                                   | Polar billing webhooks                                                                  |
+| `POST /api/public/scheduler`                                       | Publishing scheduler tick + abandoned video cleanup (guarded by shared `apikey` header) |
+| `POST /api/workspace/invite`                                       | Team member invitations                                                                 |
+| `POST /api/media/upload` / `complete` / `abort`                    | Quota-reserved direct R2 video upload init, verification/commit, and abort              |
+| `GET /api/media/list` / `preview`                                  | Workspace/draft video listing and short-lived preview URLs                              |
+| `POST /api/media/attach` / `delete` / `delete-legacy`              | Attach a ready video to a draft, or remove R2/legacy videos with quota cleanup          |
+| `POST /api/drafts/delete` / `workspaces/delete` / `account/delete` | Server-side deletion that removes R2 objects before cascading database rows             |
 
 ---
 
@@ -114,7 +119,14 @@
    | Supabase      | `VITE_SUPABASE_*` for the client; `SUPABASE_*` or `APP_SUPABASE_*` for the server (on hosts that inject their own `SUPABASE_*`, set `APP_SUPABASE_*`) |
    | Billing       | `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, product IDs                                                                                             |
    | Email         | `RESEND_API_KEY`, `RESEND_FROM`                                                                                                                       |
-   | LinkedIn      | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`                                                                                                        |
+   | LinkedIn      | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, optional `LINKEDIN_API_VERSION` (default `202611`)                                                    |
+   | Video storage | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` (server-side only)                                                      |
+
+### Private Video Storage (Cloudflare R2)
+
+New canvas videos are stored privately in Cloudflare R2 in any common video format. Existing inline/Supabase video payloads remain viewable and removable as **legacy** videos, but publishing or scheduling them requires re-uploading the video as a new file (and LinkedIn publishing requires MP4).
+
+See [`docs/r2-video-setup.md`](docs/r2-video-setup.md) for the full setup guide covering the database migration, private bucket, API token/secrets, CORS, lifecycle and scheduler cleanup, upload/publish behavior, and verification checklist.
 
 ### Development
 

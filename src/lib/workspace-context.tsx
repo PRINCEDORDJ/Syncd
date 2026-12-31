@@ -38,6 +38,24 @@ import {
   type MessageAttachment,
 } from "@/lib/attachments";
 import { prepareMessageAttachment } from "@/lib/attachment-preview";
+import {
+  isLinkedInPublishableVideoMime,
+  LINKEDIN_NON_MP4_MESSAGE,
+  MAX_VIDEOS,
+  validateVideoFile,
+  type LegacyVideo,
+  type VideoAsset,
+  type VideoUploadTask,
+} from "@/lib/video-media";
+import {
+  attachVideos,
+  deleteLegacyVideoOnServer,
+  deleteVideoOnServer,
+  listVideos,
+  refreshVideoPreview as refreshVideoPreviewRequest,
+  uploadVideo,
+} from "@/lib/video-upload-client";
+import { PLAN_LIMITS, type PlanTier } from "@/lib/plans";
 
 const ACTIVE_WORKSPACE_KEY = "syncd:active-workspace";
 const AI_MODE_KEY = "syncd:ai-mode";
@@ -103,6 +121,12 @@ export interface WorkspaceState {
   aiMode: AiMode;
   images: string[];
   attachments: AttachmentItem[];
+  /** Ready R2-backed videos attached to the current post (max 1). */
+  videos: VideoAsset[];
+  /** Legacy inline/Supabase videos on the current draft (read/remove only). */
+  legacyVideos: LegacyVideo[];
+  /** Active or failed browser video upload tasks for the current draft. */
+  videoUploads: VideoUploadTask[];
   /** Files attached to the next chat message (independent of canvas media). */
   pendingAttachments: MessageAttachment[];
   /** True while pending chat attachments are being read into memory. */
@@ -149,6 +173,12 @@ export interface WorkspaceActions {
   removeImage: (idx: number) => void;
   handleAttachFiles: (files: FileList | null) => Promise<void>;
   removeAttachment: (idx: number) => void;
+  handleVideoFiles: (files: FileList | null) => Promise<void>;
+  retryVideoUpload: (localId: string) => Promise<void>;
+  cancelVideoUpload: (localId: string) => void;
+  removeVideo: (assetId: string) => Promise<void>;
+  removeLegacyVideo: (url: string) => Promise<void>;
+  refreshVideoPreview: (assetId: string) => Promise<void>;
   /** Attach files to the AI chat message (separate from canvas media). */
   handleMessageFiles: (files: FileList | null) => Promise<void>;
   removePendingAttachment: (id: string) => void;
@@ -356,6 +386,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [aiMode, setAiModeState] = useState<AiMode>(() => readStoredAiMode());
   const [images, setImages] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [videos, setVideos] = useState<VideoAsset[]>([]);
+  const [legacyVideos, setLegacyVideos] = useState<LegacyVideo[]>([]);
+  const [videoUploads, setVideoUploads] = useState<VideoUploadTask[]>([]);
   const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
   const [attachmentsPreparing, setAttachmentsPreparing] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -383,13 +416,54 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // Composer attachments as they were before "Edit message" replaced them, so
   // cancelling the edit restores the user's own pending files.
   const pendingAttachmentsBeforeEditRef = useRef<MessageAttachment[]>([]);
+  const draftIdRef = useRef<string | null>(draftId);
+  useEffect(() => {
+    draftIdRef.current = draftId;
+  }, [draftId]);
+  const videosRef = useRef<VideoAsset[]>([]);
+  useEffect(() => {
+    videosRef.current = videos;
+  }, [videos]);
+  const legacyVideosRef = useRef<LegacyVideo[]>([]);
+  useEffect(() => {
+    legacyVideosRef.current = legacyVideos;
+  }, [legacyVideos]);
+  const videoUploadsRef = useRef<VideoUploadTask[]>([]);
+  useEffect(() => {
+    videoUploadsRef.current = videoUploads;
+  }, [videoUploads]);
+  const videoUploadControllersRef = useRef<Map<string, AbortController>>(new Map());
+  // Bumped whenever the current draft/workspace changes or an upload is reset.
+  // Uploads and preview loads compare this to avoid applying stale results.
+  const mediaSeqRef = useRef(0);
+
+  const cancelAllVideoUploads = useCallback(() => {
+    mediaSeqRef.current += 1;
+    for (const controller of videoUploadControllersRef.current.values()) {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    }
+    videoUploadControllersRef.current.clear();
+    setVideoUploads([]);
+  }, []);
+
+  const resetVideoState = useCallback(() => {
+    cancelAllVideoUploads();
+    setVideos([]);
+    setLegacyVideos([]);
+  }, [cancelAllVideoUploads]);
 
   // Reset all workspace state on account switch / sign-out so a previous
   // user's in-progress draft is never carried into another session
   // (important now that the provider lives above all routes).
   useEffect(() => {
     loadSeqRef.current += 1;
+    resetVideoState();
     setDraftId(null);
+    draftIdRef.current = null;
     setThreadId(newThreadId());
     setDraft("");
     setTitle("Untitled draft");
@@ -403,7 +477,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setError(null);
     setSuccess(null);
     setIsPublished(false);
-  }, [userId]);
+  }, [userId, resetVideoState]);
 
   // Ensure active workspace is resolved and valid for current user.
   // Source of truth order: localStorage (fast cache) → profiles.active_workspace_id
@@ -555,6 +629,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const handleFiles = useCallback(
     async (files: FileList | null) => {
       if (!files?.length) return;
+      if (
+        videosRef.current.length > 0 ||
+        legacyVideosRef.current.length > 0 ||
+        videoUploadsRef.current.length > 0
+      ) {
+        setError(
+          "Images and videos can’t be combined in one post. Remove or finish the video first.",
+        );
+        return;
+      }
       const existingBytes = images.reduce((s, src) => s + dataUrlByteSize(src), 0);
       const { accepted, errors } = validateImageBatch(
         Array.from(files),
@@ -587,6 +671,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const handleAttachFiles = useCallback(
     async (files: FileList | null) => {
       if (!files?.length) return;
+      if (
+        videosRef.current.length > 0 ||
+        legacyVideosRef.current.length > 0 ||
+        videoUploadsRef.current.length > 0
+      ) {
+        setError(
+          "Files and videos can’t be combined in one post. Remove or finish the video first.",
+        );
+        return;
+      }
       const { accepted, errors } = validateAttachmentBatch(Array.from(files), attachments.length);
       if (errors.length) setError(errors.join(" "));
       else setError(null);
@@ -616,6 +710,324 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const removeAttachment = useCallback((idx: number) => {
     setAttachments((prev) => prev.filter((_, i) => i !== idx));
   }, []);
+
+  // ── Canvas video uploads (direct browser → R2) ──────────────────────────────
+  const runVideoUpload = useCallback(
+    async (
+      localId: string,
+      file: File,
+      mime: string,
+      workspaceId: string,
+      draftIdAtStart: string | null,
+    ) => {
+      const seq = mediaSeqRef.current;
+      const controller = new AbortController();
+      videoUploadControllersRef.current.set(localId, controller);
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData.session?.access_token;
+        if (!token) throw new Error("Please sign in to upload videos.");
+        const asset = await uploadVideo({
+          token,
+          workspaceId,
+          draftId: draftIdAtStart,
+          file,
+          mime,
+          signal: controller.signal,
+          onProgress: (fraction) => {
+            if (seq !== mediaSeqRef.current) return;
+            setVideoUploads((prev) =>
+              prev.map((t) =>
+                t.localId === localId
+                  ? { ...t, progress: fraction, status: "uploading", error: undefined }
+                  : t,
+              ),
+            );
+          },
+          onVerifying: () => {
+            if (seq !== mediaSeqRef.current) return;
+            setVideoUploads((prev) =>
+              prev.map((t) =>
+                t.localId === localId
+                  ? { ...t, progress: 1, status: "verifying", error: undefined }
+                  : t,
+              ),
+            );
+          },
+        });
+        if (controller.signal.aborted || seq !== mediaSeqRef.current) return;
+
+        const currentDraft = draftIdRef.current;
+        const videoWithDraft: VideoAsset = {
+          ...asset,
+          draftId: asset.draftId ?? currentDraft,
+        };
+        setVideos((prev) =>
+          [videoWithDraft, ...prev.filter((v) => v.id !== asset.id)].slice(0, MAX_VIDEOS),
+        );
+        setVideoUploads((prev) => prev.filter((t) => t.localId !== localId));
+        setError(null);
+        setSuccess("Video uploaded successfully.");
+
+        if (currentDraft && asset.draftId !== currentDraft) {
+          try {
+            await attachVideos(token, workspaceId, currentDraft, [asset.id]);
+            if (seq !== mediaSeqRef.current) return;
+            setVideos((prev) =>
+              prev.map((v) => (v.id === asset.id ? { ...v, draftId: currentDraft } : v)),
+            );
+          } catch (e) {
+            console.error("attach uploaded video failed", e);
+            if (seq === mediaSeqRef.current) {
+              setError("Video uploaded, but it could not be attached to this draft.");
+            }
+          }
+        }
+      } catch (e) {
+        if (controller.signal.aborted || (e as Error).name === "AbortError") {
+          if (seq === mediaSeqRef.current) {
+            setVideoUploads((prev) => prev.filter((t) => t.localId !== localId));
+          }
+          return;
+        }
+        if (seq !== mediaSeqRef.current) return;
+        setVideoUploads((prev) =>
+          prev.map((t) =>
+            t.localId === localId
+              ? {
+                  ...t,
+                  status: "failed",
+                  error: e instanceof Error ? e.message : "Video upload failed.",
+                }
+              : t,
+          ),
+        );
+      } finally {
+        if (videoUploadControllersRef.current.get(localId) === controller) {
+          videoUploadControllersRef.current.delete(localId);
+        }
+      }
+    },
+    [],
+  );
+
+  const handleVideoFiles = useCallback(
+    async (files: FileList | null) => {
+      if (!files?.length) return;
+      setError(null);
+      setSuccess(null);
+      if (!activeWorkspaceId) {
+        setError("Select a workspace before uploading a video.");
+        return;
+      }
+      if (videoUploadsRef.current.length > 0) {
+        setError("Wait for the current video upload to finish or cancel it first.");
+        return;
+      }
+      if (videosRef.current.length >= MAX_VIDEOS || legacyVideosRef.current.length > 0) {
+        setError("Only one video can be attached to a post. Remove the existing video first.");
+        return;
+      }
+      if (images.length > 0 || attachments.length > 0) {
+        setError("Videos can’t be combined with images or files. Remove them first.");
+        return;
+      }
+      if (files.length > 1) {
+        setError("Only one video can be uploaded per post.");
+        return;
+      }
+      const file = files[0];
+      let maxBytes: number = PLAN_LIMITS.trial.maxFileSizeBytes;
+      try {
+        const { data } = await supabase.rpc("get_workspace_plan", {
+          p_workspace_id: activeWorkspaceId,
+        });
+        const tier = data as PlanTier | null;
+        if (tier && PLAN_LIMITS[tier]) maxBytes = PLAN_LIMITS[tier].maxFileSizeBytes;
+      } catch {
+        // Fall back to the most conservative per-file limit.
+      }
+      const validation = validateVideoFile(file, maxBytes);
+      if (!validation.ok) {
+        setError(validation.reason);
+        return;
+      }
+      const localId = makeId();
+      const task: VideoUploadTask = {
+        localId,
+        file: validation.file,
+        name: validation.file.name,
+        size: validation.file.size,
+        mime: validation.mime,
+        progress: 0,
+        status: "uploading",
+      };
+      setVideoUploads((prev) => [...prev, task]);
+      void runVideoUpload(
+        localId,
+        validation.file,
+        validation.mime,
+        activeWorkspaceId,
+        draftIdRef.current,
+      );
+    },
+    [activeWorkspaceId, images.length, attachments.length, runVideoUpload],
+  );
+
+  const retryVideoUpload = useCallback(
+    async (localId: string) => {
+      const task = videoUploadsRef.current.find((t) => t.localId === localId);
+      if (!task || task.status !== "failed" || !activeWorkspaceId) return;
+      if (
+        videosRef.current.length >= MAX_VIDEOS ||
+        legacyVideosRef.current.length > 0 ||
+        images.length > 0 ||
+        attachments.length > 0
+      ) {
+        setError("Remove other media before retrying the video upload.");
+        return;
+      }
+      setError(null);
+      setSuccess(null);
+      setVideoUploads((prev) =>
+        prev.map((t) =>
+          t.localId === localId ? { ...t, progress: 0, status: "uploading", error: undefined } : t,
+        ),
+      );
+      void runVideoUpload(localId, task.file, task.mime, activeWorkspaceId, draftIdRef.current);
+    },
+    [activeWorkspaceId, images.length, attachments.length, runVideoUpload],
+  );
+
+  const cancelVideoUpload = useCallback((localId: string) => {
+    const controller = videoUploadControllersRef.current.get(localId);
+    if (controller) {
+      videoUploadControllersRef.current.delete(localId);
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    }
+    setVideoUploads((prev) => prev.filter((t) => t.localId !== localId));
+    setError(null);
+  }, []);
+
+  const removeVideo = useCallback(async (assetId: string) => {
+    setError(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) {
+        setError("Session expired — please sign in again.");
+        return;
+      }
+      await deleteVideoOnServer(token, assetId);
+      setVideos((prev) => prev.filter((v) => v.id !== assetId));
+      setSuccess("Video removed.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not remove the video.");
+    }
+  }, []);
+
+  const removeLegacyVideo = useCallback(
+    async (url: string) => {
+      setError(null);
+      const draft = draftIdRef.current;
+      if (!activeWorkspaceId || !draft) {
+        setError("Save the draft before removing its legacy video.");
+        return;
+      }
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData.session?.access_token;
+        if (!token) {
+          setError("Session expired — please sign in again.");
+          return;
+        }
+        await deleteLegacyVideoOnServer(token, activeWorkspaceId, draft, url);
+        setLegacyVideos((prev) => prev.filter((v) => v.url !== url));
+        setSuccess("Legacy video removed.");
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not remove the legacy video.");
+      }
+    },
+    [activeWorkspaceId],
+  );
+
+  const refreshVideoPreview = useCallback(async (assetId: string) => {
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) return;
+      const seq = mediaSeqRef.current;
+      const res = await refreshVideoPreviewRequest(token, assetId);
+      if (seq !== mediaSeqRef.current) return;
+      setVideos((prev) =>
+        prev.map((v) =>
+          v.id === assetId ? { ...v, previewUrl: res.url, previewExpiresAt: res.expiresAt } : v,
+        ),
+      );
+    } catch (e) {
+      console.error("video preview refresh failed", e);
+    }
+  }, []);
+
+  // Refresh short-lived video preview URLs before they expire.
+  useEffect(() => {
+    if (!videos.length) return;
+    const now = Date.now();
+    let earliest: number | null = null;
+    let missing = false;
+    for (const v of videos) {
+      if (!v.previewExpiresAt) {
+        missing = true;
+        continue;
+      }
+      const exp = new Date(v.previewExpiresAt).getTime();
+      if (!Number.isFinite(exp)) {
+        missing = true;
+        continue;
+      }
+      if (earliest === null || exp < earliest) earliest = exp;
+    }
+    let delay = 15_000;
+    if (!missing && earliest !== null) {
+      delay = Math.max(5000, earliest - now - 120_000);
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void (async () => {
+        const seq = mediaSeqRef.current;
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData.session?.access_token;
+        if (!token || cancelled || seq !== mediaSeqRef.current) return;
+        const nowMs = Date.now();
+        const due = videos.filter((v) => {
+          if (!v.previewExpiresAt) return true;
+          const exp = new Date(v.previewExpiresAt).getTime();
+          return !Number.isFinite(exp) || exp - nowMs < 120_000;
+        });
+        for (const v of due) {
+          try {
+            const res = await refreshVideoPreviewRequest(token, v.id);
+            if (cancelled || seq !== mediaSeqRef.current) return;
+            setVideos((prev) =>
+              prev.map((x) =>
+                x.id === v.id ? { ...x, previewUrl: res.url, previewExpiresAt: res.expiresAt } : x,
+              ),
+            );
+          } catch (e) {
+            console.error("video preview refresh failed", e);
+          }
+        }
+      })();
+    }, delay);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [videos]);
 
   // ── Chat message attachments (separate from canvas media) ───────────────────
   const handleMessageFiles = useCallback(
@@ -698,6 +1110,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             attachments.reduce((s, a) => s + (a.size || dataUrlByteSize(a.dataUrl)), 0),
           ...(asPublished ? { published: true } : {}),
         };
+        let savedId: string | null = null;
         if (draftId) {
           const { error: upErr } = await supabase
             .from("drafts")
@@ -705,7 +1118,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             .eq("id", draftId)
             .eq("user_id", user.id);
           if (upErr) throw upErr;
-          return draftId;
+          savedId = draftId;
         } else {
           const { data, error: insErr } = await supabase
             .from("drafts")
@@ -714,7 +1127,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             .single();
           if (insErr) throw insErr;
           if (data?.id) {
+            savedId = data.id;
             setDraftId(data.id);
+            draftIdRef.current = data.id;
             // Attach this thread to the new draft (many chats per draft: the
             // thread keeps its identity, the draft row is just linked).
             void (async () => {
@@ -730,8 +1145,29 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
               }
             })();
           }
-          return data?.id ?? null;
         }
+
+        if (savedId) {
+          const readyVideos = videosRef.current.filter((v) => v.status === "ready");
+          const readyIds = readyVideos.map((v) => v.id);
+          const needsAttach = readyVideos.some((v) => v.draftId !== savedId);
+          if (readyIds.length > 0 && needsAttach) {
+            try {
+              const { data: sessionData } = await supabase.auth.getSession();
+              const token = sessionData.session?.access_token;
+              if (token && activeWorkspaceId) {
+                await attachVideos(token, activeWorkspaceId, savedId, readyIds);
+                setVideos((prev) =>
+                  prev.map((v) => (readyIds.includes(v.id) ? { ...v, draftId: savedId } : v)),
+                );
+              }
+            } catch (e) {
+              console.error("attach draft video failed", e);
+              setError("Could not attach the video to this draft.");
+            }
+          }
+        }
+        return savedId;
       } catch (e) {
         console.error("saveDraft failed", e);
         return null;
@@ -1103,6 +1539,29 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // ── Publish ─────────────────────────────────────────────────────────────────
   const publish = useCallback(async () => {
     if (overLimit || !draft.trim() || publishing) return;
+    if (videoUploads.length > 0) {
+      setError("Wait for the video upload to finish or cancel it before publishing.");
+      return;
+    }
+    if (legacyVideos.length > 0) {
+      setError(
+        "This post contains a legacy video that can’t be published. Remove it and upload the video as a new file first.",
+      );
+      return;
+    }
+    if (videos.some((v) => v.status === "ready" && !isLinkedInPublishableVideoMime(v.mime))) {
+      setError(LINKEDIN_NON_MP4_MESSAGE);
+      return;
+    }
+    if (videos.length > 0 && images.length > 0) {
+      setError("LinkedIn posts cannot combine a video with images.");
+      return;
+    }
+    const videoIds = videos.filter((v) => v.status === "ready").map((v) => v.id);
+    if (videoIds.length > 0 && !activeWorkspaceId) {
+      setError("Select a workspace before publishing a video.");
+      return;
+    }
     setPublishing(true);
     setError(null);
     setSuccess(null);
@@ -1114,12 +1573,29 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setError("Session expired — please sign in again.");
       return;
     }
+    if (
+      draftId &&
+      videoIds.length > 0 &&
+      activeWorkspaceId &&
+      videos.some((v) => v.status === "ready" && v.draftId !== draftId)
+    ) {
+      try {
+        await attachVideos(token, activeWorkspaceId, draftId, videoIds);
+        setVideos((prev) => prev.map((v) => (videoIds.includes(v.id) ? { ...v, draftId } : v)));
+      } catch (e) {
+        setPublishing(false);
+        setError(e instanceof Error ? e.message : "Could not attach the video to this draft.");
+        return;
+      }
+    }
     const resp = await fetch("/api/linkedin/publish", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({
         content: draft,
-        images,
+        images: videoIds.length > 0 ? [] : images,
+        video_ids: videoIds,
+        ...(activeWorkspaceId ? { workspace_id: activeWorkspaceId } : {}),
         ...(linkedinConnectionId ? { connection_id: linkedinConnectionId } : {}),
         ...(draftId ? { draft_id: draftId } : {}),
       }),
@@ -1171,7 +1647,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (data.code === "LINKEDIN_TOKEN_EXPIRED") setLinkedinConnected(false);
       setError(data.error ?? "Failed to publish.");
     }
-  }, [overLimit, draft, publishing, images, user, saveDraft, linkedinConnectionId, draftId]);
+  }, [
+    overLimit,
+    draft,
+    publishing,
+    images,
+    videos,
+    legacyVideos,
+    videoUploads,
+    activeWorkspaceId,
+    user,
+    saveDraft,
+    linkedinConnectionId,
+    draftId,
+  ]);
 
   // ── Chat transcript helpers ────────────────────────────────────────────────
   const fetchThreadMessages = useCallback(async (threadUid: string, seq: number) => {
@@ -1315,7 +1804,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       },
       seq: number,
     ) => {
+      resetVideoState();
+      const mediaSeq = mediaSeqRef.current;
       setDraftId(row.id);
+      draftIdRef.current = row.id;
       setIsPublished(Boolean(row.published));
       setThreadId(row.thread_id ?? newThreadId());
       setDraft(row.content);
@@ -1329,6 +1821,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setEditingMessageId(null);
       setError(null);
       setSuccess(null);
+      // Load R2 video assets and legacy inline videos for this draft.
+      if (activeWorkspaceId) {
+        const workspaceId = activeWorkspaceId;
+        void (async () => {
+          try {
+            const { data: sessionData } = await supabase.auth.getSession();
+            const token = sessionData.session?.access_token;
+            if (!token) return;
+            const res = await listVideos(token, workspaceId, row.id);
+            if (mediaSeq !== mediaSeqRef.current) return;
+            setVideos(res.videos.filter((v) => v.status === "ready").slice(0, MAX_VIDEOS));
+            setLegacyVideos(res.legacyVideos);
+          } catch (e) {
+            console.error("draft video load failed", e);
+          }
+        })();
+      }
       // Immediate fallback (drafts whose thread is being resolved)…
       setMessages(
         row.raw_input
@@ -1367,7 +1876,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         }
       })();
     },
-    [fetchThreadMessages],
+    [fetchThreadMessages, resetVideoState, activeWorkspaceId],
   );
 
   // ── Load existing draft ─────────────────────────────────────────────────────
@@ -1392,6 +1901,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     async (thread: { thread_id: string; draft_id: string | null }) => {
       const seq = ++loadSeqRef.current;
       abortRef.current?.abort();
+      resetVideoState();
       setError(null);
       setSuccess(null);
       if (thread.draft_id) {
@@ -1426,6 +1936,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
       // Standalone chat: reset the canvas entirely.
       setDraftId(null);
+      draftIdRef.current = null;
       setDraft("");
       draftRef.current = "";
       setTitle("Untitled draft");
@@ -1439,14 +1950,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setThreadId(thread.thread_id);
       await fetchThreadMessages(thread.thread_id, seq);
     },
-    [applyDraftRow, fetchThreadMessages],
+    [applyDraftRow, fetchThreadMessages, resetVideoState],
   );
 
   // ── New draft ───────────────────────────────────────────────────────────────
   const newDraft = useCallback(() => {
     loadSeqRef.current += 1;
     abortRef.current?.abort();
+    resetVideoState();
     setDraftId(null);
+    draftIdRef.current = null;
     setThreadId(newThreadId());
     setDraft("");
     draftRef.current = "";
@@ -1461,7 +1974,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setError(null);
     setSuccess(null);
     setIsPublished(false);
-  }, []);
+  }, [resetVideoState]);
 
   // ── New chat ───────────────────────────────────────────────────────────────
   // Many chats per draft: with a draft open the conversation resets but the
@@ -1490,33 +2003,38 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ── Workspace switching ─────────────────────────────────────────────────────
-  const setActiveWorkspace = useCallback((ws: Workspace) => {
-    loadSeqRef.current += 1;
-    setActiveWorkspaceId(ws.id);
-    persistActiveWorkspace(ws);
-    // Persist the choice server-side so it follows the user across devices.
-    // Fire-and-forget — a failed write must not block the switch.
-    void supabase.rpc("set_active_workspace", { p_workspace_id: ws.id }).then(({ error }) => {
-      if (error) console.error("[workspace] set_active_workspace failed", error);
-    });
-    // Clear the canvas for the new workspace
-    abortRef.current?.abort();
-    setDraftId(null);
-    setThreadId(newThreadId());
-    setDraft("");
-    draftRef.current = "";
-    setTitle("Untitled draft");
-    setTitleEdited(false);
-    setTone("Authoritative & Warm");
-    setImages([]);
-    setAttachments([]);
-    setPendingAttachments([]);
-    setMessages([]);
-    setEditingMessageId(null);
-    setError(null);
-    setSuccess(null);
-    setIsPublished(false);
-  }, []);
+  const setActiveWorkspace = useCallback(
+    (ws: Workspace) => {
+      loadSeqRef.current += 1;
+      setActiveWorkspaceId(ws.id);
+      persistActiveWorkspace(ws);
+      // Persist the choice server-side so it follows the user across devices.
+      // Fire-and-forget — a failed write must not block the switch.
+      void supabase.rpc("set_active_workspace", { p_workspace_id: ws.id }).then(({ error }) => {
+        if (error) console.error("[workspace] set_active_workspace failed", error);
+      });
+      // Clear the canvas for the new workspace
+      abortRef.current?.abort();
+      resetVideoState();
+      setDraftId(null);
+      draftIdRef.current = null;
+      setThreadId(newThreadId());
+      setDraft("");
+      draftRef.current = "";
+      setTitle("Untitled draft");
+      setTitleEdited(false);
+      setTone("Authoritative & Warm");
+      setImages([]);
+      setAttachments([]);
+      setPendingAttachments([]);
+      setMessages([]);
+      setEditingMessageId(null);
+      setError(null);
+      setSuccess(null);
+      setIsPublished(false);
+    },
+    [resetVideoState],
+  );
 
   // When active draft is deleted in the database, immediately clear canvas
   useEffect(() => {
@@ -1551,6 +2069,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     aiMode,
     images,
     attachments,
+    videos,
+    legacyVideos,
+    videoUploads,
     pendingAttachments,
     attachmentsPreparing,
     attachmentError,
@@ -1582,6 +2103,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     removeImage,
     handleAttachFiles,
     removeAttachment,
+    handleVideoFiles,
+    retryVideoUpload,
+    cancelVideoUpload,
+    removeVideo,
+    removeLegacyVideo,
+    refreshVideoPreview,
     handleMessageFiles,
     removePendingAttachment,
     clearPendingAttachments,
