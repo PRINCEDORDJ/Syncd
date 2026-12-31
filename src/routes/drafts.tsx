@@ -15,8 +15,23 @@ import {
   Repeat2,
   BarChart2,
   ArrowRight,
+  Video,
+  X,
 } from "lucide-react";
 import { useWorkspace } from "@/lib/workspace-context";
+import {
+  formatVideoBytes,
+  isLinkedInPublishableVideoMime,
+  LINKEDIN_NON_MP4_MESSAGE,
+  type LegacyVideo,
+  type VideoAsset,
+} from "@/lib/video-media";
+import {
+  deleteDraftOnServer,
+  deleteLegacyVideoOnServer,
+  deleteVideoOnServer,
+  listVideos,
+} from "@/lib/video-upload-client";
 import {
   formatBytes,
   dataUrlByteSize,
@@ -131,6 +146,8 @@ function DraftsList() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const fileAttachInputRef = useRef<HTMLInputElement | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [videosByDraft, setVideosByDraft] = useState<Record<string, VideoAsset>>({});
+  const [legacyByDraft, setLegacyByDraft] = useState<Record<string, LegacyVideo[]>>({});
   const { loadDraft, activeWorkspaceId, draftId, newDraft } = useWorkspace();
   const canEdit = useWorkspaceCanEdit(activeWorkspaceId, user?.id);
   const navigate = useNavigate();
@@ -321,6 +338,8 @@ function DraftsList() {
   const fetchRows = useCallback(async () => {
     if (!user || !activeWorkspaceId) {
       setRows([]);
+      setVideosByDraft({});
+      setLegacyByDraft({});
       return;
     }
     const { data, error: err } = await supabase
@@ -345,6 +364,20 @@ function DraftsList() {
           schedule_status: (r as { schedule_status?: string | null }).schedule_status ?? null,
         })),
       );
+    }
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) return;
+      const res = await listVideos(token, activeWorkspaceId);
+      const byDraft: Record<string, VideoAsset> = {};
+      for (const v of res.videos) {
+        if (v.draftId && !byDraft[v.draftId]) byDraft[v.draftId] = v;
+      }
+      setVideosByDraft(byDraft);
+      setLegacyByDraft(res.legacyByDraft);
+    } catch (e) {
+      console.error("workspace video list failed", e);
     }
   }, [user, activeWorkspaceId]);
 
@@ -410,19 +443,67 @@ function DraftsList() {
     if (!user || !deleteId) return;
     const id = deleteId;
     setDeleteId(null);
-    const { error: err } = await supabase
-      .from("drafts")
-      .delete()
-      .eq("id", id)
-      .eq("user_id", user.id);
-    if (err) {
-      setError(err.message);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Session expired — please sign in again.");
+      await deleteDraftOnServer(token, id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete the draft.");
       return;
     }
     setRows((prev) => (prev ? prev.filter((r) => r.id !== id) : prev));
+    setVideosByDraft((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setLegacyByDraft((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     if (selected?.id === id) closeModal();
     // If this is the currently-open draft in the canvas, clear it.
     if (draftId === id) newDraft();
+  }
+
+  async function removeDraftVideo(draftIdToEdit: string, assetId: string) {
+    setError(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Session expired — please sign in again.");
+      await deleteVideoOnServer(token, assetId);
+      setVideosByDraft((prev) => {
+        if (prev[draftIdToEdit]?.id !== assetId) return prev;
+        const next = { ...prev };
+        delete next[draftIdToEdit];
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove the video.");
+    }
+  }
+
+  async function removeDraftLegacyVideo(draftIdToEdit: string, url: string) {
+    if (!activeWorkspaceId) return;
+    setError(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Session expired — please sign in again.");
+      await deleteLegacyVideoOnServer(token, activeWorkspaceId, draftIdToEdit, url);
+      setLegacyByDraft((prev) => {
+        const remaining = (prev[draftIdToEdit] ?? []).filter((v) => v.url !== url);
+        const next = { ...prev };
+        if (remaining.length) next[draftIdToEdit] = remaining;
+        else delete next[draftIdToEdit];
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove the legacy video.");
+    }
   }
 
   async function publishDraft(row: DraftRow) {
@@ -437,8 +518,24 @@ function DraftsList() {
         setError("Session expired — please sign in again.");
         return;
       }
+      const legacyVideos = legacyByDraft[row.id] ?? [];
+      if (legacyVideos.length > 0) {
+        setPublishMsg(
+          "This post contains a legacy video that can’t be published. Remove it and upload the video as a new file first.",
+        );
+        return;
+      }
+      const video = videosByDraft[row.id] ?? null;
+      if (video && !isLinkedInPublishableVideoMime(video.mime)) {
+        setPublishMsg(LINKEDIN_NON_MP4_MESSAGE);
+        return;
+      }
       const imagesToSend = modalImages.length ? modalImages : (row.images ?? []);
       const contentToSend = modalContent || row.content;
+      if (video && imagesToSend.length > 0) {
+        setPublishMsg("LinkedIn posts cannot combine a video with images.");
+        return;
+      }
       const resp = await fetch("/api/linkedin/publish", {
         method: "POST",
         headers: {
@@ -447,8 +544,10 @@ function DraftsList() {
         },
         body: JSON.stringify({
           content: contentToSend,
-          images: imagesToSend,
+          images: video ? [] : imagesToSend,
           attachments: modalAttachments.length ? modalAttachments : row.attachments,
+          video_ids: video ? [video.id] : [],
+          workspace_id: activeWorkspaceId,
           draft_id: row.id,
         }),
       });
@@ -514,6 +613,21 @@ function DraftsList() {
 
   async function scheduleDraft(row: DraftRow, iso: string) {
     if (!user) return;
+    if ((legacyByDraft[row.id] ?? []).length > 0) {
+      setPublishMsg(
+        "This post contains a legacy video that can’t be scheduled. Remove it and upload the video as a new file first.",
+      );
+      return;
+    }
+    const video = videosByDraft[row.id] ?? null;
+    if (video && !isLinkedInPublishableVideoMime(video.mime)) {
+      setPublishMsg(LINKEDIN_NON_MP4_MESSAGE);
+      return;
+    }
+    if (video && modalImages.length > 0) {
+      setPublishMsg("LinkedIn posts cannot combine a video with images.");
+      return;
+    }
     if (!allowsScheduling) {
       setPublishMsg(
         "Post scheduling requires the Studio or Teams plan. Upgrade in Settings → Billing.",
@@ -698,150 +812,232 @@ function DraftsList() {
             </div>
           ) : (
             <ul className="space-y-3">
-              {filtered.map((r) => (
-                <li
-                  key={r.id}
-                  className="border border-border rounded-xl bg-card p-4 sm:p-5 hover:border-ink/30 transition-colors cursor-pointer"
-                  onClick={() => openDraft(r)}
-                >
-                  <div className="flex items-start justify-between gap-3 mb-2">
-                    <div className="min-w-0 flex-1">
-                      <h2 className="font-medium text-ink text-[15px] truncate">
-                        {r.title || "Untitled draft"}
-                      </h2>
-                      <div className="flex items-center gap-2 mt-1 text-[11px] font-mono text-muted-foreground flex-wrap">
-                        {r.scheduled_at &&
-                        (r.schedule_status === "scheduled" || r.schedule_status === "pending") ? (
-                          <span className="px-1.5 py-0.5 rounded border bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400 inline-flex items-center gap-1">
-                            <Clock className="size-3" />
-                            Scheduled
+              {filtered.map((r) => {
+                const draftVideo = videosByDraft[r.id];
+                const draftLegacy = legacyByDraft[r.id] ?? [];
+                return (
+                  <li
+                    key={r.id}
+                    className="border border-border rounded-xl bg-card p-4 sm:p-5 hover:border-ink/30 transition-colors cursor-pointer"
+                    onClick={() => openDraft(r)}
+                  >
+                    <div className="flex items-start justify-between gap-3 mb-2">
+                      <div className="min-w-0 flex-1">
+                        <h2 className="font-medium text-ink text-[15px] truncate">
+                          {r.title || "Untitled draft"}
+                        </h2>
+                        <div className="flex items-center gap-2 mt-1 text-[11px] font-mono text-muted-foreground flex-wrap">
+                          {r.scheduled_at &&
+                          (r.schedule_status === "scheduled" || r.schedule_status === "pending") ? (
+                            <span className="px-1.5 py-0.5 rounded border bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400 inline-flex items-center gap-1">
+                              <Clock className="size-3" />
+                              Scheduled
+                            </span>
+                          ) : (
+                            <span
+                              className={`px-1.5 py-0.5 rounded border ${
+                                r.published
+                                  ? "bg-ink text-surface border-ink"
+                                  : "bg-subtle border-border"
+                              }`}
+                            >
+                              {r.published ? "Published" : "Draft"}
+                            </span>
+                          )}
+                          {r.published && (
+                            <Link
+                              to="/analytics"
+                              search={{ postId: r.id }}
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded border border-accent-cyan/30 bg-accent-cyan/10 text-accent-cyan hover:bg-accent-cyan/20 transition-colors"
+                              title="View analytics for this post"
+                            >
+                              <BarChart2 className="size-3" />
+                              {statsById[r.id] ? (
+                                <EngagementBadges stats={statsById[r.id]} />
+                              ) : (
+                                <span>Analytics</span>
+                              )}
+                            </Link>
+                          )}
+                          <span>{r.tone.split(" ")[0]}</span>
+                          <span>·</span>
+                          <span>{r.char_count} ch</span>
+                          <span>·</span>
+                          <span>
+                            {r.scheduled_at && r.schedule_status === "pending"
+                              ? new Date(r.scheduled_at).toLocaleString(undefined, {
+                                  month: "short",
+                                  day: "numeric",
+                                  hour: "numeric",
+                                  minute: "2-digit",
+                                })
+                              : new Date(r.updated_at).toLocaleDateString()}
                           </span>
-                        ) : (
-                          <span
-                            className={`px-1.5 py-0.5 rounded border ${
-                              r.published
-                                ? "bg-ink text-surface border-ink"
-                                : "bg-subtle border-border"
-                            }`}
-                          >
-                            {r.published ? "Published" : "Draft"}
-                          </span>
-                        )}
+                          {r.scheduled_at && r.schedule_status === "pending" && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void cancelSchedule(r);
+                              }}
+                              className="underline hover:text-ink"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
                         {r.published && (
                           <Link
                             to="/analytics"
                             search={{ postId: r.id }}
                             onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded border border-accent-cyan/30 bg-accent-cyan/10 text-accent-cyan hover:bg-accent-cyan/20 transition-colors"
-                            title="View analytics for this post"
+                            className="p-1.5 text-muted-foreground hover:text-accent-cyan transition-colors"
+                            title="View post analytics"
+                            aria-label="View post analytics"
                           >
-                            <BarChart2 className="size-3" />
-                            {statsById[r.id] ? (
-                              <EngagementBadges stats={statsById[r.id]} />
-                            ) : (
-                              <span>Analytics</span>
-                            )}
+                            <BarChart2 className="size-4" />
                           </Link>
                         )}
-                        <span>{r.tone.split(" ")[0]}</span>
-                        <span>·</span>
-                        <span>{r.char_count} ch</span>
-                        <span>·</span>
-                        <span>
-                          {r.scheduled_at && r.schedule_status === "pending"
-                            ? new Date(r.scheduled_at).toLocaleString(undefined, {
-                                month: "short",
-                                day: "numeric",
-                                hour: "numeric",
-                                minute: "2-digit",
-                              })
-                            : new Date(r.updated_at).toLocaleDateString()}
-                        </span>
-                        {r.scheduled_at && r.schedule_status === "pending" && (
+                        {canEdit && (
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              void cancelSchedule(r);
+                              remove(r.id);
                             }}
-                            className="underline hover:text-ink"
+                            className="p-1.5 text-muted-foreground hover:text-destructive transition-colors"
+                            aria-label="Delete"
                           >
-                            Cancel
+                            <Trash2 className="size-4" />
                           </button>
                         )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {r.published && (
-                        <Link
-                          to="/analytics"
-                          search={{ postId: r.id }}
-                          onClick={(e) => e.stopPropagation()}
-                          className="p-1.5 text-muted-foreground hover:text-accent-cyan transition-colors"
-                          title="View post analytics"
-                          aria-label="View post analytics"
-                        >
-                          <BarChart2 className="size-4" />
-                        </Link>
-                      )}
-                      {canEdit && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            remove(r.id);
-                          }}
-                          className="p-1.5 text-muted-foreground hover:text-destructive transition-colors"
-                          aria-label="Delete"
-                        >
-                          <Trash2 className="size-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {r.images.length > 0 && (
-                    <div
-                      className={`mb-3 ${r.images.length === 1 ? "" : "flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1"}`}
-                    >
-                      {r.images.map((src, i) => (
-                        <img
-                          key={i}
-                          src={src}
-                          alt={`Thumb ${i + 1}`}
-                          className={`rounded-lg border border-border object-cover shrink-0 ${
-                            r.images.length === 1
-                              ? "w-full aspect-video max-h-[240px]"
-                              : "h-24 w-auto aspect-square sm:h-32"
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  )}
-                  {r.attachments.length > 0 && (
-                    <div className="mb-2 flex flex-wrap gap-1.5">
-                      {r.attachments.map((a, i) => {
-                        const Icon = attachmentIcon(a.name, a.type);
-                        return (
-                          <div
-                            key={i}
-                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-border bg-subtle text-[11px] font-mono text-ink max-w-[200px]"
-                            title={a.name}
-                          >
-                            <Icon className="size-3 text-muted-foreground shrink-0" />
-                            <span className="truncate">{a.name}</span>
-                            <span className="text-muted-foreground tabular-nums shrink-0">
-                              {formatBytes(a.size)}
-                            </span>
+                    {draftVideo && (
+                      <div
+                        className="mb-3 rounded-lg border border-border bg-ink/5 overflow-hidden"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {draftVideo.previewUrl ? (
+                          <video
+                            src={draftVideo.previewUrl}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            className="w-full max-h-[240px] bg-black object-contain"
+                          />
+                        ) : (
+                          <div className="h-24 flex items-center justify-center text-[11px] text-muted-foreground">
+                            Video preview unavailable
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                  <p className="text-[14px] text-ink/80 leading-relaxed line-clamp-3 whitespace-pre-wrap">
-                    {r.content}
-                  </p>
-                </li>
-              ))}
+                        )}
+                        <div className="flex items-center gap-2 px-2.5 py-1.5 border-t border-border bg-card">
+                          <Video className="size-3.5 text-muted-foreground shrink-0" />
+                          <span className="text-[11px] text-ink truncate flex-1 min-w-0">
+                            {draftVideo.name}
+                          </span>
+                          <span className="text-[10px] font-mono text-muted-foreground tabular-nums shrink-0">
+                            {formatVideoBytes(draftVideo.size)}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-subtle border border-border text-[9px] font-mono uppercase tracking-[0.1em] text-muted-foreground shrink-0">
+                            Private R2
+                          </span>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => void removeDraftVideo(r.id, draftVideo.id)}
+                              className="p-1 text-muted-foreground hover:text-destructive transition-colors shrink-0"
+                              title="Remove video"
+                              aria-label="Remove video"
+                            >
+                              <X className="size-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {draftLegacy.map((v, i) => (
+                      <div
+                        key={`${v.url.slice(0, 64)}-${i}`}
+                        className="mb-3 rounded-lg border border-border bg-ink/5 overflow-hidden"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <video
+                          src={v.url}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="w-full max-h-[240px] bg-black object-contain"
+                        />
+                        <div className="flex items-center gap-2 px-2.5 py-1.5 border-t border-border bg-card">
+                          <Video className="size-3.5 text-muted-foreground shrink-0" />
+                          <span className="text-[11px] text-ink truncate flex-1 min-w-0">
+                            {v.name}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-subtle border border-border text-[9px] font-mono uppercase tracking-[0.1em] text-muted-foreground shrink-0">
+                            Legacy · Supabase
+                          </span>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => void removeDraftLegacyVideo(r.id, v.url)}
+                              className="p-1 text-muted-foreground hover:text-destructive transition-colors shrink-0"
+                              title="Remove legacy video"
+                              aria-label="Remove legacy video"
+                            >
+                              <X className="size-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                    {r.images.length > 0 && (
+                      <div
+                        className={`mb-3 ${r.images.length === 1 ? "" : "flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1"}`}
+                      >
+                        {r.images.map((src, i) => (
+                          <img
+                            key={i}
+                            src={src}
+                            alt={`Thumb ${i + 1}`}
+                            className={`rounded-lg border border-border object-cover shrink-0 ${
+                              r.images.length === 1
+                                ? "w-full aspect-video max-h-[240px]"
+                                : "h-24 w-auto aspect-square sm:h-32"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {r.attachments.length > 0 && (
+                      <div className="mb-2 flex flex-wrap gap-1.5">
+                        {r.attachments.map((a, i) => {
+                          const Icon = attachmentIcon(a.name, a.type);
+                          return (
+                            <div
+                              key={i}
+                              className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-border bg-subtle text-[11px] font-mono text-ink max-w-[200px]"
+                              title={a.name}
+                            >
+                              <Icon className="size-3 text-muted-foreground shrink-0" />
+                              <span className="truncate">{a.name}</span>
+                              <span className="text-muted-foreground tabular-nums shrink-0">
+                                {formatBytes(a.size)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <p className="text-[14px] text-ink/80 leading-relaxed line-clamp-3 whitespace-pre-wrap">
+                      {r.content}
+                    </p>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </main>

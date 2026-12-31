@@ -308,8 +308,16 @@ export async function updateWorkspace(workspaceId: string, name: string): Promis
  * Deletes a workspace and cascaded references.
  */
 export async function deleteWorkspace(workspaceId: string): Promise<void> {
-  const { error } = await supabase.from("workspaces").delete().eq("id", workspaceId);
-  if (error) throw error;
+  const { data: sessionData } = await supabase.auth.getSession();
+  const token = sessionData.session?.access_token;
+  if (!token) throw new Error("Session expired — please sign in again.");
+  const resp = await fetch("/api/workspaces/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ workspace_id: workspaceId }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as { error?: string };
+  if (!resp.ok) throw new Error(data.error || "Failed to delete workspace.");
 }
 
 /**

@@ -7,7 +7,7 @@ Syncd is an AI-powered social media management and content orchestration platfor
 - **AI-Powered Generation**: Integrated AI tools to generate post ideas and full drafts from raw input, with pluggable provider support (OpenAI-compatible & Google Gemini).
 - **Cross-Platform Publishing**: Direct publishing and scheduling, starting with LinkedIn.
 - **Drafts Library**: Centralized, searchable library of saved drafts with preview, inline editing, and publishing.
-- **Media Management**: Multi-image carousel, video uploads, and document attachments with tier-based storage quotas.
+- **Media Management**: Multi-image carousel, document attachments, and private Cloudflare R2 video uploads in all video formats (direct browser multipart/presigned uploads, previews, quota reservations, and streamed LinkedIn video publishing for MP4) with tier-based storage quotas.
 - **Scheduling**: Schedule posts for future publication via an inline date/time picker; auto-published by a scheduler worker.
 - **Credits System**: Per-plan monthly credit allowances with daily caps, top-ups, and real-time balance tracking.
 - **Team Collaboration**: Team workspace with shared drafts and invite flow (Teams plan).
@@ -26,7 +26,8 @@ ssyncd/
 │   ├── schema.sql
 │   └── restore.md
 ├── docs/                     # Developer documentation
-│   └── ai-providers.md       # AI provider configuration guide
+│   ├── ai-providers.md       # AI provider configuration guide
+│   └── r2-video-setup.md     # Private R2 video storage/migration/CORS/lifecycle setup
 ├── public/                   # Static assets
 │   ├── favicon.ico
 │   ├── favicon.png
@@ -83,7 +84,13 @@ ssyncd/
 │   │   ├── avatar-upload.ts  # Avatar upload/remove helpers
 │   │   ├── credits-context.tsx # Real-time credit state provider
 │   │   ├── image-validation.ts # Media processing and validation
-│   │   ├── linkedin-publish.server.ts # LinkedIn publishing logic
+│   │   ├── linkedin-publish.server.ts # LinkedIn publishing logic (image + streamed R2 video)
+│   │   ├── media-auth.server.ts # Bearer auth, workspace access/plan helpers for media APIs
+│   │   ├── media.server.ts   # Media assets, draft exclusivity, R2 verification/deletion/cleanup
+│   │   ├── r2.server.ts      # R2 S3 client (aws4fetch): presign, multipart, head, range reads, delete
+│   │   ├── video-media.ts    # Shared video constants/types, broad video validation, formatting
+│   │   ├── video-sniff.server.ts # Video container signature sniffing (MP4/MOV/WebM/MKV/AVI/WMV/etc.)
+│   │   ├── video-upload-client.ts # Browser direct-to-R2 upload/list/delete/preview client
 │   │   ├── plans.ts          # Subscription tier definitions
 │   │   ├── realtime.ts       # Supabase realtime subscriptions
 │   │   ├── require-auth.ts   # Server-side auth middleware
@@ -116,7 +123,18 @@ ssyncd/
 │   │   ├── api.polar.checkout.ts      # Polar checkout session creation (product_id format)
 │   │   ├── api.polar.portal.ts        # Polar customer portal session
 │   │   ├── api.public.polar.webhook.ts # Polar webhook handler
-│   │   ├── api.public.scheduler.ts    # Scheduler worker for scheduled posts
+│   │   ├── api.public.scheduler.ts    # Scheduler worker for scheduled posts + video cleanup
+│   │   ├── api.media.upload.ts        # Presign direct R2 uploads after quota/access checks
+│   │   ├── api.media.complete.ts      # Verify uploaded R2 object/video container, commit quota usage
+│   │   ├── api.media.abort.ts         # Abort an upload session and release its reservation
+│   │   ├── api.media.list.ts          # List workspace/draft R2 + legacy videos with previews
+│   │   ├── api.media.preview.ts       # Mint short-lived signed preview URL
+│   │   ├── api.media.attach.ts        # Attach a ready video to a draft (one per post)
+│   │   ├── api.media.delete.ts        # Delete R2 video + free quota
+│   │   ├── api.media.delete-legacy.ts # Remove legacy inline video payload
+│   │   ├── api.drafts.delete.ts       # Delete draft with R2 cleanup
+│   │   ├── api.workspaces.delete.ts   # Owner workspace deletion with R2 cleanup
+│   │   ├── api.account.delete.ts      # Account data deletion with R2 cleanup
 │   │   └── sitemap[.]xml.ts           # XML sitemap endpoint
 │   ├── routeTree.gen.ts      # Auto-generated TanStack route tree
 │   ├── router.tsx            # Router instance configuration
@@ -124,7 +142,7 @@ ssyncd/
 │   └── styles.css            # Global Tailwind & base styles
 ├── supabase/                 # Backend configuration
 │   ├── config.toml           # Supabase project settings
-│   └── migrations/           # SQL database migrations (22 files)
+│   └── migrations/           # SQL database migrations (47 files)
 ├── .env                      # Environment variables (gitignored)
 ├── .env.example              # Example environment variables
 ├── .gitignore                # Git ignore rules
@@ -148,8 +166,10 @@ ssyncd/
 - **subscriptions**: User subscription records with plan, status, billing metadata, and period info.
 - **user_credits**: Per-user real-time credit balances (subscription, top-up, daily usage).
 - **workspace_credits**: Workspace-level credit balances and usage tracking.
-- **user_storage**: Cumulative media storage usage per user.
+- **user_storage**: Cumulative workspace media storage usage (inline draft media + counted R2 videos).
 - **workspace_storage**: Workspace-level storage usage tracking.
+- **media_assets**: Server-only R2/legacy video metadata (provider, storage key, declared/verified size/mime, status, bytes_counted, draft link).
+- **media_upload_sessions**: Server-only upload sessions/reservations (single/multipart, upload id, reserved bytes, expiry).
 - **credit_transactions**: Immutable ledger of credit grants, usage, refunds, and plan changes.
 - **teams**: Team workspace metadata.
 - **team_members**: Membership rows linking users to teams with role.
@@ -159,11 +179,16 @@ ssyncd/
 - **linkedin_oauth_states**: CSRF state tokens for the LinkedIn OAuth flow.
 - **has_role / get_user_plan / get_team_role / is_team_member**: Security definer helpers for server-side authorization.
 - **consume_credit / refund_credit / handle_plan_change / grant_subscription_credits / grant_topup_credits**: Credit accounting RPCs.
-- **check_storage_quota / increment_storage / decrement_storage / sync_draft_storage**: Storage accounting RPCs and trigger.
+- **check_storage_quota / increment_storage / decrement_storage / sync_draft_storage**: Storage accounting RPCs and trigger (updated to lock quota and respect active upload reservations).
+- **reserve_media_upload / commit_media_upload / mark_media_delete_pending / finalize_media_deletion / attach_media_to_draft / workspace_storage_limit**: Service-role-only transactional media quota/attachment RPCs.
 - **cleanup_linkedin_oauth_states / expire_linkedin_connections**: OAuth state and connection cleanup RPCs.
 - **publish_scheduled_post**: Scheduler RPC invoked by the public scheduler route.
 
 # Recent Changes
+
+## 2026-12-31
+
+- **Private R2 Video Pipeline**: Added migration `20261231000000_r2_video_media.sql` (server-only `media_assets`/`media_upload_sessions`, quota-reservation/commit/delete/attach RPCs, locked storage accounting, legacy provider backfill). New videos upload any video format directly from the browser to Cloudflare R2 via short-lived presigned single/multipart URLs; Workers only sign and verify (size + video container signature), never proxy upload bytes. Non-MP4 videos can be stored and previewed, while publishing/scheduling to LinkedIn is limited to verified MP4 with a clear guard. Canvas/saved-posts gained video picker, drag/drop, progress, cancel/retry, signed preview, remove, and legacy video display/removal. One video per post, mutually exclusive with images/attachments, legacy videos cannot publish/schedule. Manual and scheduled LinkedIn publishing stream R2 byte ranges through the current `/rest/videos` API and post via `/rest/posts`. Draft/workspace/account deletes go through server routes that remove R2 objects before database cascade; scheduler cleans abandoned sessions/uploads and retries pending deletes. Manual R2 bucket/CORS/secrets/lifecycle setup documented in `README.md`.
 
 ## 2026-12-10
 

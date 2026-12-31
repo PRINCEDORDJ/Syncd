@@ -2,6 +2,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { getRequestHeader } from "@tanstack/react-start/server";
 import { recordPublishedPost } from "@/lib/linkedin-stats.server";
+import { publishToLinkedIn, type PublishVideo } from "@/lib/linkedin-publish.server";
+import { hasWorkspaceEditAccess } from "@/lib/media-auth.server";
+import { getMediaAsset, parseLegacyVideos } from "@/lib/media.server";
+import { isLinkedInPublishableVideoMime, LINKEDIN_NON_MP4_MESSAGE } from "@/lib/video-media";
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -35,14 +39,11 @@ export const Route = createFileRoute("/api/linkedin/publish")({
           images?: unknown;
           connection_id?: unknown;
           draft_id?: unknown;
+          workspace_id?: unknown;
+          video_ids?: unknown;
         };
         try {
-          body = (await request.json()) as {
-            content?: unknown;
-            images?: unknown;
-            connection_id?: unknown;
-            draft_id?: unknown;
-          };
+          body = (await request.json()) as typeof body;
         } catch {
           return jsonResponse({ error: "Invalid JSON body." }, 400);
         }
@@ -59,6 +60,86 @@ export const Route = createFileRoute("/api/linkedin/publish")({
         const images = rawImages
           .filter((v): v is string => typeof v === "string" && v.startsWith("data:image/"))
           .slice(0, 9);
+
+        const draftId = typeof body.draft_id === "string" && body.draft_id ? body.draft_id : null;
+        const videoIds = Array.isArray(body.video_ids)
+          ? body.video_ids.filter((v): v is string => typeof v === "string" && v.length > 0)
+          : [];
+        if (videoIds.length > 1) {
+          return jsonResponse({ error: "Only one video can be published per post." }, 400);
+        }
+        if (videoIds.length > 0 && images.length > 0) {
+          return jsonResponse({ error: "LinkedIn posts cannot combine a video with images." }, 400);
+        }
+
+        let video: PublishVideo | null = null;
+        if (videoIds.length === 1) {
+          const workspaceId = typeof body.workspace_id === "string" ? body.workspace_id : "";
+          if (!workspaceId) return jsonResponse({ error: "workspace_id is required." }, 400);
+          if (!(await hasWorkspaceEditAccess(auth.userId, workspaceId))) {
+            return jsonResponse({ error: "You do not have edit access to this workspace." }, 403);
+          }
+          const asset = await getMediaAsset(videoIds[0]);
+          if (
+            !asset ||
+            asset.status !== "ready" ||
+            asset.workspace_id !== workspaceId ||
+            !asset.storage_key
+          ) {
+            return jsonResponse({ error: "Video not found or not ready." }, 404);
+          }
+          if (draftId && asset.draft_id !== draftId) {
+            return jsonResponse({ error: "Video is not attached to this draft." }, 400);
+          }
+          video = {
+            id: asset.id,
+            storageKey: asset.storage_key,
+            size: Number(asset.size_bytes ?? asset.declared_size),
+            mime: asset.verified_mime ?? asset.declared_mime,
+            name: asset.original_name,
+          };
+          if (!isLinkedInPublishableVideoMime(video.mime)) {
+            return jsonResponse({ error: LINKEDIN_NON_MP4_MESSAGE }, 400);
+          }
+        }
+
+        if (draftId) {
+          const { data: draft } = await supabaseAdmin
+            .from("drafts")
+            .select("workspace_id, images, attachments, videos")
+            .eq("id", draftId)
+            .maybeSingle();
+          if (!draft) {
+            return jsonResponse({ error: "Draft not found." }, 404);
+          }
+          if (video) {
+            const workspaceId = typeof body.workspace_id === "string" ? body.workspace_id : "";
+            if (draft.workspace_id !== workspaceId) {
+              return jsonResponse({ error: "Draft not found in this workspace." }, 404);
+            }
+          }
+          if (parseLegacyVideos(draft.videos).length > 0) {
+            return jsonResponse(
+              {
+                error:
+                  "This post contains a legacy video that can’t be published. Remove it and upload the video as a new file first.",
+              },
+              400,
+            );
+          }
+          if (video) {
+            const draftImages = Array.isArray(draft.images) ? draft.images : [];
+            const draftAttachments = Array.isArray(draft.attachments) ? draft.attachments : [];
+            if (draftImages.length > 0 || draftAttachments.length > 0) {
+              return jsonResponse(
+                {
+                  error: "LinkedIn video posts cannot also include images or attached files.",
+                },
+                400,
+              );
+            }
+          }
+        }
 
         // Load connection — supports multi-account via optional connection_id
         const connectionId = typeof body.connection_id === "string" ? body.connection_id : null;
@@ -88,6 +169,29 @@ export const Route = createFileRoute("/api/linkedin/publish")({
             },
             400,
           );
+        }
+
+        if (video) {
+          const result = await publishToLinkedIn(auth.userId, content, [], connectionId, video);
+          if (!result.ok) {
+            return jsonResponse(
+              { error: result.error, ...(result.code ? { code: result.code } : {}) },
+              result.status,
+            );
+          }
+          if (draftId && result.postId) {
+            try {
+              await recordPublishedPost({
+                draftId,
+                userId: auth.userId,
+                connectionId: conn.id,
+                postId: result.postId,
+              });
+            } catch (e) {
+              console.error("[linkedin/publish] video post stat recording failed", e);
+            }
+          }
+          return jsonResponse({ success: true, postId: result.postId });
         }
 
         // If images are present, register & upload each, then attach
@@ -213,7 +317,6 @@ export const Route = createFileRoute("/api/linkedin/publish")({
 
         // Persist the published post URN on the draft (when the caller knows
         // it) and seed its stats row for engagement tracking.
-        const draftId = typeof body.draft_id === "string" && body.draft_id ? body.draft_id : null;
         if (draftId && postId) {
           try {
             await recordPublishedPost({

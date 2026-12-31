@@ -383,6 +383,123 @@ export type Database = {
         };
         Relationships: [];
       };
+      media_assets: {
+        Row: {
+          bucket: string | null;
+          bytes_counted: boolean;
+          created_at: string;
+          created_by: string | null;
+          declared_mime: string;
+          declared_size: number;
+          deleted_at: string | null;
+          draft_id: string | null;
+          id: string;
+          kind: string;
+          original_name: string;
+          provider: string;
+          size_bytes: number | null;
+          status: string;
+          storage_key: string | null;
+          updated_at: string;
+          verified_at: string | null;
+          verified_mime: string | null;
+          workspace_id: string;
+        };
+        Insert: {
+          bucket?: string | null;
+          bytes_counted?: boolean;
+          created_at?: string;
+          created_by?: string | null;
+          declared_mime: string;
+          declared_size: number;
+          deleted_at?: string | null;
+          draft_id?: string | null;
+          id: string;
+          kind?: string;
+          original_name: string;
+          provider: string;
+          size_bytes?: number | null;
+          status: string;
+          storage_key?: string | null;
+          updated_at?: string;
+          verified_at?: string | null;
+          verified_mime?: string | null;
+          workspace_id: string;
+        };
+        Update: {
+          bucket?: string | null;
+          bytes_counted?: boolean;
+          created_at?: string;
+          created_by?: string | null;
+          declared_mime?: string;
+          declared_size?: number;
+          deleted_at?: string | null;
+          draft_id?: string | null;
+          id?: string;
+          kind?: string;
+          original_name?: string;
+          provider?: string;
+          size_bytes?: number | null;
+          status?: string;
+          storage_key?: string | null;
+          updated_at?: string;
+          verified_at?: string | null;
+          verified_mime?: string | null;
+          workspace_id?: string;
+        };
+        Relationships: [];
+      };
+      media_upload_sessions: {
+        Row: {
+          asset_id: string;
+          completed_at: string | null;
+          created_at: string;
+          created_by: string | null;
+          expires_at: string;
+          id: string;
+          part_size: number | null;
+          r2_upload_id: string | null;
+          reserved_bytes: number;
+          status: string;
+          storage_key: string;
+          total_parts: number | null;
+          upload_type: string;
+          workspace_id: string;
+        };
+        Insert: {
+          asset_id: string;
+          completed_at?: string | null;
+          created_at?: string;
+          created_by?: string | null;
+          expires_at: string;
+          id: string;
+          part_size?: number | null;
+          r2_upload_id?: string | null;
+          reserved_bytes: number;
+          status: string;
+          storage_key: string;
+          total_parts?: number | null;
+          upload_type: string;
+          workspace_id: string;
+        };
+        Update: {
+          asset_id?: string;
+          completed_at?: string | null;
+          created_at?: string;
+          created_by?: string | null;
+          expires_at?: string;
+          id?: string;
+          part_size?: number | null;
+          r2_upload_id?: string | null;
+          reserved_bytes?: number;
+          status?: string;
+          storage_key?: string;
+          total_parts?: number | null;
+          upload_type?: string;
+          workspace_id?: string;
+        };
+        Relationships: [];
+      };
       notifications: {
         Row: {
           created_at: string;
@@ -948,6 +1065,24 @@ export type Database = {
           isSetofReturn: false;
         };
       };
+      attach_media_to_draft: {
+        Args: {
+          p_actor: string;
+          p_asset_ids: string[];
+          p_draft_id: string;
+          p_workspace_id: string;
+        };
+        Returns: undefined;
+      };
+      commit_media_upload: {
+        Args: {
+          p_actual_size: number;
+          p_session_id: string;
+          p_verified_mime: string;
+          p_workspace_id: string;
+        };
+        Returns: Json;
+      };
       consume_credit: {
         Args: { _user_id: string; _workspace_id?: string };
         Returns: Json;
@@ -977,6 +1112,33 @@ export type Database = {
         Returns: Json;
       };
       expire_linkedin_connections: { Args: never; Returns: number };
+      finalize_media_deletion: {
+        Args: { p_asset_id: string };
+        Returns: Json;
+      };
+      mark_media_delete_pending: {
+        Args: { p_asset_id: string };
+        Returns: Json;
+      };
+      reserve_media_upload: {
+        Args: {
+          p_asset_id: string;
+          p_bucket: string;
+          p_created_by: string;
+          p_declared_mime: string;
+          p_declared_size: number;
+          p_draft_id: string | null;
+          p_expires_at: string;
+          p_original_name: string;
+          p_part_size: number | null;
+          p_session_id: string;
+          p_storage_key: string;
+          p_total_parts: number | null;
+          p_upload_type: string;
+          p_workspace_id: string;
+        };
+        Returns: Json;
+      };
       get_post_signup_context: { Args: never; Returns: Json };
       get_team_invite: {
         Args: { p_token: string };
@@ -1047,6 +1209,10 @@ export type Database = {
       set_active_workspace: {
         Args: { p_workspace_id: string };
         Returns: Json;
+      };
+      workspace_storage_limit: {
+        Args: { p_plan: Database["public"]["Enums"]["plan_tier"] };
+        Returns: number;
       };
     };
     Enums: {

@@ -17,15 +17,29 @@ export function DangerSettingsPanel({
   const [confirmDelete, setConfirmDelete] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function deleteAccount() {
     if (confirmDelete !== "DELETE") return;
     setDeleting(true);
-    // Best-effort cleanup of user-owned rows; auth user removal requires admin —
-    // we sign out and the data stays orphaned-but-protected by RLS.
-    await supabase.from("drafts").delete().eq("user_id", user.id);
-    await supabase.from("linkedin_connections").delete().eq("user_id", user.id);
-    await supabase.from("profiles").delete().eq("user_id", user.id);
+    setError(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Please sign in again before deleting your data.");
+      const resp = await fetch("/api/account/delete", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await resp.json().catch(() => ({}))) as { error?: string };
+      if (!resp.ok) throw new Error(data.error || "Could not delete your data.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not delete your data.");
+      setDeleting(false);
+      return;
+    }
+    // Auth user removal requires admin — we sign out and the data stays
+    // orphaned-but-protected by RLS.
     await signOut();
     navigate({ to: "/" });
   }
@@ -53,9 +67,14 @@ export function DangerSettingsPanel({
         >
           {deleting ? "Deleting…" : "Delete all my data"}
         </button>
+        {error && (
+          <p className="text-[12px] text-destructive" role="alert">
+            {error}
+          </p>
+        )}
         <p className="text-[12px] text-muted-foreground">
-          Removes drafts, profile, and LinkedIn token. Your auth account stays — contact support to
-          fully erase it.
+          Removes drafts, uploaded videos, profile, and LinkedIn token. Your auth account stays —
+          contact support to fully erase it.
         </p>
       </Section>
 

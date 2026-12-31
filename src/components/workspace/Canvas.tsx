@@ -1,4 +1,4 @@
-import { useRef, useMemo, useState } from "react";
+import { useRef, useMemo, useState, type DragEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { useWorkspace, TONES, TONE_LABELS, type Tone } from "@/lib/workspace-context";
 import { useAuth } from "@/lib/auth";
@@ -16,9 +16,19 @@ import {
   CalendarClock,
   Trash2,
   BarChart2,
+  Video,
+  RotateCcw,
 } from "lucide-react";
 import { formatBytes, MAX_IMAGES, MAX_ATTACHMENTS } from "@/lib/image-validation";
 import type { AttachmentItem } from "@/lib/image-validation";
+import {
+  formatVideoBytes,
+  isAllowedVideoName,
+  isLinkedInPublishableVideoMime,
+  LINKEDIN_NON_MP4_MESSAGE,
+  VIDEO_FILE_ACCEPT,
+} from "@/lib/video-media";
+import { deleteDraftOnServer } from "@/lib/video-upload-client";
 import { supabase } from "@/integrations/supabase/client";
 import { SchedulePicker } from "@/components/SchedulePicker";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -51,6 +61,15 @@ export function Canvas() {
     attachments,
     removeAttachment,
     handleAttachFiles,
+    videos,
+    legacyVideos,
+    videoUploads,
+    handleVideoFiles,
+    retryVideoUpload,
+    cancelVideoUpload,
+    removeVideo,
+    removeLegacyVideo,
+    refreshVideoPreview,
     saving,
     generating,
     error,
@@ -80,14 +99,29 @@ export function Canvas() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const credits = useCredits();
   const allowsScheduling = credits.isAdmin || PLAN_LIMITS[credits.plan]?.scheduling;
+  const hasCanvasVideo = videos.length > 0 || legacyVideos.length > 0;
+  const hasPendingVideoUpload = videoUploads.length > 0;
+  const hasNonMp4Video = videos.some(
+    (v) => v.status === "ready" && !isLinkedInPublishableVideoMime(v.mime),
+  );
+  const [previewErrors, setPreviewErrors] = useState<Record<string, string>>({});
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepthRef = useRef(0);
 
   async function handleConfirmDelete() {
     if (!draftId) return;
     const id = draftId;
     setConfirmDeleteOpen(false);
-    const { error: err } = await supabase.from("drafts").delete().eq("id", id);
-    if (err) {
-      setError(err.message);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) {
+        setError("Session expired — please sign in again.");
+        return;
+      }
+      await deleteDraftOnServer(token, id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete the draft.");
       return;
     }
     newDraft();
@@ -96,6 +130,20 @@ export function Canvas() {
 
   async function handleSchedule(iso: string) {
     if (!draftId) return;
+    if (hasPendingVideoUpload) {
+      setError("Wait for the video upload to finish or cancel it before scheduling.");
+      return;
+    }
+    if (legacyVideos.length > 0) {
+      setError(
+        "This post contains a legacy video that can’t be scheduled. Remove it and upload the video as a new file first.",
+      );
+      return;
+    }
+    if (hasNonMp4Video) {
+      setError(LINKEDIN_NON_MP4_MESSAGE);
+      return;
+    }
     if (!allowsScheduling) {
       setError("Post scheduling requires the Studio or Teams plan. Upgrade in Settings → Billing.");
       setShowScheduler(false);
@@ -120,6 +168,7 @@ export function Canvas() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attachInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const [carouselIndex, setCarouselIndex] = useState(0);
 
@@ -128,8 +177,76 @@ export function Canvas() {
     if (carouselIndex >= images.length) setCarouselIndex(Math.max(0, images.length - 1));
   }, [images.length, carouselIndex]);
 
+  const videoTooltip = hasPendingVideoUpload
+    ? "Video upload in progress"
+    : hasCanvasVideo
+      ? "Only one video per post"
+      : images.length > 0 || attachments.length > 0
+        ? "Remove images and files to add a video"
+        : "Upload video";
+
+  function handleDragEnter(e: DragEvent<HTMLDivElement>) {
+    if (!canEdit || !e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  }
+
+  function handleDragOver(e: DragEvent<HTMLDivElement>) {
+    if (!canEdit || !e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  }
+
+  function handleDragLeave(e: DragEvent<HTMLDivElement>) {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragActive(false);
+  }
+
+  function handleDrop(e: DragEvent<HTMLDivElement>) {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setDragActive(false);
+    if (!canEdit) return;
+    const files = e.dataTransfer.files;
+    if (!files?.length) return;
+    const list = Array.from(files);
+    const hasVideo = list.some((f) => f.type.startsWith("video/") || isAllowedVideoName(f.name));
+    if (hasVideo) {
+      if (list.length !== 1) {
+        setError("Only one video can be uploaded per post.");
+        return;
+      }
+      void handleVideoFiles(files);
+    } else if (list.every((f) => f.type.startsWith("image/"))) {
+      void handleFiles(files);
+    } else {
+      setError("Drop a single video to upload it to this post.");
+    }
+  }
+
   return (
-    <div className="flex flex-col h-full min-h-0">
+    <div
+      className="relative flex flex-col h-full min-h-0"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {dragActive && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-lg border-2 border-dashed border-accent-cyan bg-surface/85 backdrop-blur-[1px]">
+          <div className="flex flex-col items-center gap-2 text-center px-6">
+            <Video className="size-7 text-accent-cyan" />
+            <p className="text-[14px] font-medium text-ink">Drop video to upload</p>
+            <p className="text-[12px] text-muted-foreground">
+              Max one video per post · Uploads directly to private storage
+            </p>
+          </div>
+        </div>
+      )}
       {/* Canvas toolbar: title + tone pills & media upload buttons (mobile header replaces this) */}
       <div className="hidden lg:flex lg:items-center lg:justify-between gap-3 px-5 py-3 border-b border-border shrink-0">
         {/* Title */}
@@ -181,12 +298,30 @@ export function Canvas() {
                 if (attachInputRef.current) attachInputRef.current.value = "";
               }}
             />
+            <input
+              ref={videoInputRef}
+              type="file"
+              accept={VIDEO_FILE_ACCEPT}
+              className="hidden"
+              onChange={(e) => {
+                void handleVideoFiles(e.target.files);
+                if (videoInputRef.current) videoInputRef.current.value = "";
+              }}
+            />
 
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={!canEdit || images.length >= MAX_IMAGES}
-              title={images.length >= MAX_IMAGES ? "Image limit reached" : "Upload images"}
+              disabled={
+                !canEdit || images.length >= MAX_IMAGES || hasCanvasVideo || hasPendingVideoUpload
+              }
+              title={
+                hasCanvasVideo || hasPendingVideoUpload
+                  ? "Remove the video to add images"
+                  : images.length >= MAX_IMAGES
+                    ? "Image limit reached"
+                    : "Upload images"
+              }
               aria-label="Upload images"
               className="h-6 px-2 inline-flex items-center gap-1.5 rounded text-[11px] font-medium border border-border bg-card text-ink hover:bg-subtle transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
@@ -202,9 +337,18 @@ export function Canvas() {
             <button
               type="button"
               onClick={() => attachInputRef.current?.click()}
-              disabled={!canEdit || attachments.length >= MAX_ATTACHMENTS}
+              disabled={
+                !canEdit ||
+                attachments.length >= MAX_ATTACHMENTS ||
+                hasCanvasVideo ||
+                hasPendingVideoUpload
+              }
               title={
-                attachments.length >= MAX_ATTACHMENTS ? "Attachment limit reached" : "Attach file"
+                hasCanvasVideo || hasPendingVideoUpload
+                  ? "Remove the video to attach files"
+                  : attachments.length >= MAX_ATTACHMENTS
+                    ? "Attachment limit reached"
+                    : "Attach file"
               }
               aria-label="Attach file"
               className="h-6 px-2 inline-flex items-center gap-1.5 rounded text-[11px] font-medium border border-border bg-card text-ink hover:bg-subtle transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
@@ -216,6 +360,24 @@ export function Canvas() {
                   {attachments.length}
                 </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => videoInputRef.current?.click()}
+              disabled={
+                !canEdit ||
+                hasCanvasVideo ||
+                hasPendingVideoUpload ||
+                images.length > 0 ||
+                attachments.length > 0
+              }
+              title={videoTooltip}
+              aria-label="Upload video"
+              className="h-6 px-2 inline-flex items-center gap-1.5 rounded text-[11px] font-medium border border-border bg-card text-ink hover:bg-subtle transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Video className="size-3 text-muted-foreground" />
+              <span>Video</span>
             </button>
           </div>
 
@@ -434,6 +596,197 @@ export function Canvas() {
           </div>
         )}
 
+        {/* Video upload tasks (direct browser → R2) */}
+        {videoUploads.length > 0 && (
+          <div className="mt-4 flex flex-col gap-2">
+            {videoUploads.map((task) => {
+              const pct = Math.round(Math.max(0, Math.min(1, task.progress)) * 100);
+              const isFailed = task.status === "failed";
+              const isVerifying = task.status === "verifying";
+              return (
+                <div
+                  key={task.localId}
+                  className={`rounded-lg border px-3 py-2.5 ${
+                    isFailed
+                      ? "border-destructive/30 bg-destructive/5"
+                      : "border-border bg-muted/40"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Video className="size-4 text-muted-foreground shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="text-[13px] font-medium text-ink truncate"
+                          title={task.name}
+                        >
+                          {task.name}
+                        </span>
+                        <span className="text-[11px] font-mono text-muted-foreground tabular-nums shrink-0">
+                          {formatVideoBytes(task.size)}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 rounded-full bg-border overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-[width] duration-200 ${
+                            isFailed
+                              ? "bg-destructive"
+                              : isVerifying
+                                ? "bg-accent-cyan animate-pulse"
+                                : "bg-ink"
+                          }`}
+                          style={{ width: `${isFailed ? 100 : pct}%` }}
+                        />
+                      </div>
+                      <div className="mt-1 text-[11px] text-muted-foreground">
+                        {isFailed
+                          ? task.error || "Upload failed."
+                          : isVerifying
+                            ? "Verifying upload…"
+                            : `Uploading… ${pct}%`}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isFailed && (
+                        <button
+                          type="button"
+                          onClick={() => void retryVideoUpload(task.localId)}
+                          disabled={!canEdit}
+                          title="Retry upload"
+                          aria-label="Retry video upload"
+                          className="h-7 px-2 inline-flex items-center gap-1 rounded text-[11px] font-medium border border-border bg-card text-ink hover:bg-subtle transition-colors disabled:opacity-40"
+                        >
+                          <RotateCcw className="size-3" />
+                          <span>Retry</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => cancelVideoUpload(task.localId)}
+                        title={isFailed ? "Dismiss" : "Cancel upload"}
+                        aria-label={isFailed ? "Dismiss failed upload" : "Cancel video upload"}
+                        className="p-1.5 text-muted-foreground hover:text-destructive transition-colors"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* R2-backed video preview */}
+        {videos.length > 0 && (
+          <div className="mt-5 flex flex-col gap-2">
+            {videos.map((v) => (
+              <div
+                key={v.id}
+                className="relative rounded-lg border border-border bg-ink/5 overflow-hidden group/video"
+              >
+                {v.previewUrl && !previewErrors[v.id] ? (
+                  <video
+                    key={v.previewUrl}
+                    src={v.previewUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="w-full max-h-[400px] bg-black object-contain"
+                    onError={() => {
+                      const expiresAt = v.previewExpiresAt
+                        ? new Date(v.previewExpiresAt).getTime()
+                        : 0;
+                      if (!Number.isFinite(expiresAt) || expiresAt - Date.now() < 60_000) {
+                        void refreshVideoPreview(v.id);
+                      } else {
+                        setPreviewErrors((prev) => ({
+                          ...prev,
+                          [v.id]: "Preview isn’t available in this browser for this video format.",
+                        }));
+                      }
+                    }}
+                  />
+                ) : (
+                  <div className="h-40 flex items-center justify-center px-4 text-center text-[12px] text-muted-foreground">
+                    {previewErrors[v.id] ?? "Loading video preview…"}
+                  </div>
+                )}
+                <div className="flex items-center gap-2 px-3 py-2 border-t border-border bg-card">
+                  <Video className="size-3.5 text-muted-foreground shrink-0" />
+                  <span className="text-[12px] text-ink truncate flex-1 min-w-0" title={v.name}>
+                    {v.name}
+                  </span>
+                  <span className="text-[11px] font-mono text-muted-foreground tabular-nums shrink-0">
+                    {formatVideoBytes(v.size)}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-subtle border border-border text-[9px] font-mono uppercase tracking-[0.1em] text-muted-foreground shrink-0">
+                    Private R2
+                  </span>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => void removeVideo(v.id)}
+                      title="Remove video"
+                      aria-label="Remove video"
+                      className="p-1 text-muted-foreground hover:text-destructive transition-colors shrink-0"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+            {hasNonMp4Video && (
+              <p className="text-[11px] text-muted-foreground">{LINKEDIN_NON_MP4_MESSAGE}</p>
+            )}
+          </div>
+        )}
+
+        {/* Legacy inline / Supabase videos (readable and removable, not publishable) */}
+        {legacyVideos.length > 0 && (
+          <div className="mt-5 flex flex-col gap-2">
+            {legacyVideos.map((v, i) => (
+              <div
+                key={`${v.url.slice(0, 64)}-${i}`}
+                className="relative rounded-lg border border-border bg-ink/5 overflow-hidden"
+              >
+                <video
+                  src={v.url}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="w-full max-h-[400px] bg-black object-contain"
+                />
+                <div className="flex items-center gap-2 px-3 py-2 border-t border-border bg-card">
+                  <Video className="size-3.5 text-muted-foreground shrink-0" />
+                  <span className="text-[12px] text-ink truncate flex-1 min-w-0" title={v.name}>
+                    {v.name}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-subtle border border-border text-[9px] font-mono uppercase tracking-[0.1em] text-muted-foreground shrink-0">
+                    Legacy · Supabase
+                  </span>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => void removeLegacyVideo(v.url)}
+                      title="Remove legacy video"
+                      aria-label="Remove legacy video"
+                      className="p-1 text-muted-foreground hover:text-destructive transition-colors shrink-0"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+            <p className="text-[11px] text-muted-foreground">
+              Legacy videos can be viewed and removed, but publishing requires uploading the video
+              again as a new file.
+            </p>
+          </div>
+        )}
+
         {/* Error / success banners */}
         {error && (
           <div className="mt-4 px-3 py-2.5 rounded-md bg-destructive/5 border border-destructive/20 text-[13px] text-destructive">
@@ -545,7 +898,23 @@ export function Canvas() {
                 <button
                   type="button"
                   onClick={() => void publish()}
-                  disabled={!draft.trim() || overLimit || publishing}
+                  disabled={
+                    !draft.trim() ||
+                    overLimit ||
+                    publishing ||
+                    hasPendingVideoUpload ||
+                    legacyVideos.length > 0 ||
+                    hasNonMp4Video
+                  }
+                  title={
+                    hasPendingVideoUpload
+                      ? "Wait for the video upload to finish"
+                      : legacyVideos.length > 0
+                        ? "Remove the legacy video before publishing"
+                        : hasNonMp4Video
+                          ? LINKEDIN_NON_MP4_MESSAGE
+                          : undefined
+                  }
                   className="h-8 px-4 rounded-md text-[13px] font-medium bg-ink text-surface hover:bg-ink/90 disabled:opacity-50 transition-colors inline-flex items-center gap-1.5"
                 >
                   {publishing ? "Publishing…" : "Publish"}
